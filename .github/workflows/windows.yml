@@ -57,13 +57,14 @@ jobs:
             if ($errors.Count -gt 0) { $errors | Out-String | Write-Host; throw "Script syntax invalid: $script" }
           }
       - name: Sign launcher and package signed Windows installer
+        timeout-minutes: 25
         if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
         shell: pwsh
         env:
           LISTAMIA_WINDOWS_PFX_BASE64: ${{ secrets.LISTAMIA_WINDOWS_PFX_BASE64 }}
           LISTAMIA_WINDOWS_PFX_PASSWORD: ${{ secrets.LISTAMIA_WINDOWS_PFX_PASSWORD }}
           LISTAMIA_WINDOWS_CERT_SHA256: ${{ secrets.LISTAMIA_WINDOWS_CERT_SHA256 }}
-        run: ./scripts/sign-windows.ps1
+        run: pwsh -NoLogo -NoProfile -NonInteractive -File ./scripts/sign-windows.ps1
       - uses: actions/upload-artifact@v4
         if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
         with:
