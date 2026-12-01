@@ -12,6 +12,8 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.*
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.clipRect
+import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.layout.*
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.*
@@ -70,44 +72,75 @@ internal val LocalGrid=staticCompositionLocalOf { PaperGrid(30,6,30) }
 @Composable internal fun paperGrid():PaperGrid {
     val a=LocalAppearance.current;val den=LocalDensity.current;val measure=rememberTextMeasurer()
     val styles=listOf(bodyStyle(),bodyStyle(true),bodyStyle(small=true))
-    var ascent=0;var descent=0
-    styles.forEach { val m=measure.measure("Приоритетные Уруру gjpq",style=it)
-        ascent=maxOf(ascent,ceil(m.firstBaseline).toInt());descent=maxOf(descent,ceil(m.size.height-m.firstBaseline).toInt()) }
-    val pad=with(den){2.dp.roundToPx().coerceAtLeast(1)}
-    val cell=a.paper in setOf(Paper.GRID,Paper.DOTS)
-    val natural=maxOf(with(den){26.dp.roundToPx()},ascent+descent+2*pad)
-    val pitch=if(cell)with(den){8.dp.roundToPx().coerceAtLeast(1)}else natural
-    val row=((natural+pitch-1)/pitch)*pitch
-    return PaperGrid(pitch,if(cell)0 else descent+pad,row)
+    return remember(a.paper,den,measure,styles) {
+        var ascent=0;var descent=0
+        styles.forEach { val m=measure.measure("Приоритетные Уруру gjpq",style=it)
+            ascent=maxOf(ascent,ceil(m.firstBaseline).toInt());descent=maxOf(descent,ceil(m.size.height-m.firstBaseline).toInt()) }
+        val pad=with(den){2.dp.roundToPx().coerceAtLeast(1)}
+        val cell=a.paper in setOf(Paper.GRID,Paper.DOTS)
+        val natural=maxOf(with(den){26.dp.roundToPx()},ascent+descent+2*pad)
+        val pitch=if(cell)with(den){8.dp.roundToPx().coerceAtLeast(1)}else natural
+        val row=((natural+pitch-1)/pitch)*pitch
+        PaperGrid(pitch,if(cell)0 else descent+pad,row)
+    }
 }
 @Composable internal fun Modifier.sheet(scroll:ScrollState):Modifier {
     val a=LocalAppearance.current;val grid=LocalGrid.current
     val paper=Color(if(a.dark)a.paper.dark else a.paper.light);val ink=inkColor()
-    return drawWithCache {
-        val w=size.width;val h=size.height;val r=Random(407+a.paper.ordinal)
-        val fibers=Array(500){FloatArray(4){r.nextFloat()}}
+    val fibers = remember(a.paper,a.texture) {
+        val random=Random(407+a.paper.ordinal)
+        if(a.texture) Array(500){FloatArray(4){random.nextFloat()}} else emptyArray<FloatArray>()
+    }
+    // Cache the modifier across unrelated recompositions. Only size changes
+    // rebuild the geometry; scrolling changes the phase in the draw pass.
+    return then(remember(a,grid,scroll,paper,ink,fibers) { Modifier.drawWithCache {
+        val w=size.width;val h=size.height
         val step=grid.pitch.toFloat().coerceAtLeast(1f)
         val left=24.dp.toPx();val right=w-8.dp.toPx()
+        val fiberDx=5.dp.toPx();val fiberDy=.45.dp.toPx()
+        val fiberWidth=.55.dp.toPx();val ruleWidth=.65.dp.toPx()
+        // Batch hundreds of tiny fibers into sixteen paths with near-identical opacity.
+        val fiberPaths=Array(16){Path()}
+        fibers.forEach { f ->
+            val x=f[0]*w;val y=f[1]*h
+            fiberPaths[(f[2]*16).toInt().coerceIn(0,15)].apply {
+                moveTo(x,y);lineTo(x+(f[3]-.5f)*fiberDx,y+fiberDy)
+            }
+        }
+        val rule=ink.copy(alpha=.19f)
+        val horizontal=Path();val vertical=Path()
+        val dots=mutableListOf<Offset>()
+        if(a.paper !in setOf(Paper.PLAIN,Paper.BOTANICAL)&&right>left){
+            var y=0f
+            while(y<h){
+                if(a.paper==Paper.DOTS){var x=left;while(x<right){dots.add(Offset(x,y));x+=step}}
+                else {horizontal.moveTo(left,y);horizontal.lineTo(right,y)}
+                y+=step
+            }
+            if(a.paper==Paper.GRID){var x=left;while(x<right){vertical.moveTo(x,0f);vertical.lineTo(x,h);x+=step}}
+        }
+        val vintage=if(a.paper==Paper.VINTAGE)Brush.radialGradient(listOf(Color.Transparent,Color(0xFF806D55).copy(alpha=.17f)),radius=maxOf(w,h).coerceAtLeast(1f)*.65f) else null
         onDrawBehind {
             drawRect(paper)
-            if(a.texture)fibers.forEach{f->drawLine(ink.copy(alpha=.025f+.022f*f[2]),Offset(f[0]*w,f[1]*h),Offset(f[0]*w+(f[3]-.5f)*5.dp.toPx(),f[1]*h+.45.dp.toPx()),.55.dp.toPx())}
-            if(a.paper==Paper.VINTAGE)drawRect(Brush.radialGradient(listOf(Color.Transparent,Color(0xFF806D55).copy(alpha=.17f)),radius=maxOf(w,h).coerceAtLeast(1f)*.65f))
+            if(a.texture)fiberPaths.forEachIndexed{index,path->drawPath(path,ink.copy(alpha=.025f+.022f*(index+.5f)/16f),style=Stroke(fiberWidth))}
+            vintage?.let { drawRect(it) }
             if(a.paper in setOf(Paper.MARGIN,Paper.PARCHMENT))drawLine(Color(0xFFBA6470).copy(alpha=.55f),Offset(18.dp.toPx(),0f),Offset(18.dp.toPx(),h),1.dp.toPx())
             if(a.paper==Paper.SPIRAL){var y=26.dp.toPx();while(y<h){drawCircle(ink.copy(alpha=.4f),4.dp.toPx(),Offset(8.dp.toPx(),y));drawOval(ink.copy(alpha=.5f),Offset(0f,y-4.dp.toPx()),Size(15.dp.toPx(),8.dp.toPx()),style=Stroke(2.dp.toPx()));y+=30.dp.toPx()}}
             if(a.paper==Paper.WATERCOLOR){var x=8.dp.toPx();while(x<w-8.dp.toPx()){drawCircle(ink.copy(alpha=.24f),.7.dp.toPx(),Offset(x,4.dp.toPx()));x+=4.dp.toPx()}}
             if(a.paper !in setOf(Paper.PLAIN,Paper.BOTANICAL)&&right>left){
-                val rule=ink.copy(alpha=.19f)
-                var y=((step-grid.inset-scroll.value)%step+step)%step
-                while(y<h){
-                    if(a.paper==Paper.DOTS){var x=left;while(x<right){drawCircle(rule,.65.dp.toPx(),Offset(x,y));x+=step}}
-                    else drawLine(rule,Offset(left,y),Offset(right,y),.65.dp.toPx())
-                    y+=step
+                val phase=((step-grid.inset-scroll.value)%step+step)%step
+                clipRect {
+                    translate(top=phase) {
+                        if(a.paper==Paper.DOTS)drawPoints(dots,PointMode.Points,rule,strokeWidth=ruleWidth*2,cap=StrokeCap.Round)
+                        else drawPath(horizontal,rule,style=Stroke(ruleWidth))
+                    }
                 }
-                if(a.paper==Paper.GRID){var x=left;while(x<right){drawLine(rule,Offset(x,0f),Offset(x,h),.65.dp.toPx());x+=step}}
+                if(a.paper==Paper.GRID)drawPath(vertical,rule,style=Stroke(ruleWidth))
             }
         }
-    }
+    } })
 }
+
 @Composable internal fun alignedPaperInset(desired:Dp):Dp {
     val g=LocalGrid.current
     val p=LocalAppearance.current.paper
@@ -153,7 +186,8 @@ internal fun annotated(value:String,highlight:Color=Color(0xFFDBC36A)):Annotated
     val g=LocalGrid.current;val den=LocalDensity.current
     val style=bodyStyle(heading,small).copy(lineHeight=with(den){g.row.toFloat().toSp()},
         lineHeightStyle=LineHeightStyle(LineHeightStyle.Alignment.Proportional,LineHeightStyle.Trim.Both))
-    Text(if(rich)annotated(value)else AnnotatedString(value),modifier.paperAligned(),style=style)
+    val text=remember(value,rich){if(rich)annotated(value)else AnnotatedString(value)}
+    Text(text,modifier.paperAligned(),style=style)
 }
 @Composable internal fun AppearancePreview(a:Appearance) {
     CompositionLocalProvider(LocalAppearance provides a) {

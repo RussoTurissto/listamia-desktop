@@ -39,7 +39,7 @@ jobs:
           $report = Join-Path $smokeDir 'resize-smoke.txt'
           $process = Start-Process -FilePath $smokeExe -ArgumentList '--ci-resize-smoke' -WorkingDirectory $smokeDir -PassThru
           try {
-            if (-not $process.WaitForExit(150000)) {
+            if (-not $process.WaitForExit(185000)) {
               if (Test-Path -LiteralPath $report) { Get-Content -LiteralPath $report | Write-Host }
               throw 'In-process resize smoke timed out'
             }
@@ -51,6 +51,10 @@ jobs:
             if (@($lines | Where-Object { $_ -like 'Appearance smoke:*' }).Count -ne 20) { throw 'Incomplete appearance report' }
             if (@($lines | Where-Object { $_ -like 'Locale smoke:*' }).Count -ne 1) { throw 'Missing Russian locale check' }
             if (@($lines | Where-Object { $_ -like 'Camera enumeration:*' }).Count -ne 1) { throw 'Missing camera enumeration check' }
+            if (@($lines | Where-Object { $_ -like 'Display refresh:*' }).Count -ne 1) { throw 'Missing display refresh report' }
+            if (-not ($lines -like 'Pointer smoke skipped:*')) {
+              if (@($lines | Where-Object { $_ -like 'Pointer drag:*' }).Count -ne 1 -or @($lines | Where-Object { $_ -like 'Pointer double click:*' }).Count -ne 1) { throw 'Missing actual pointer checks' }
+            }
           } finally {
             if (-not $process.HasExited) {
               $process.Kill($true)
@@ -89,7 +93,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
         with:
-          name: listamia-windows-0.2.0-signed
+          name: listamia-windows-0.2.1-signed
           path: dist/
           if-no-files-found: error
           retention-days: 30
@@ -102,14 +106,14 @@ jobs:
 
   publish:
     needs: windows
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && github.event.head_commit.message == 'Release Windows 0.2.0 Stable'
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && github.event.head_commit.message == 'Release Windows 0.2.1 Stable'
     runs-on: ubuntu-latest
     permissions:
       contents: write
     steps:
       - uses: actions/download-artifact@v4
         with:
-          name: listamia-windows-0.2.0-signed
+          name: listamia-windows-0.2.1-signed
           path: dist
       - name: Publish verified Windows installer
         working-directory: dist
@@ -120,9 +124,9 @@ jobs:
           set -euo pipefail
           sha256sum --check SHA256SUMS.txt
           digest=$(sha256sum Listamia.exe | cut -d' ' -f1)
-          printf '%s\n' 'Листамия 0.2.0 для Windows. Закрытие окна скрывает приложение в трей. Повторный запуск возвращает окно. Добавлены системные напоминания, оформление ежедневника и вложения.' '' '<!-- Listamia-Windows-InstallerVersion: 0.2.0 -->' > notes.txt
-          gh release create v0.2.0 Listamia.exe SHA256SUMS.txt Listamia.cer --draft --target "$GITHUB_SHA" --title 'Листамия 0.2.0 для Windows' --notes-file notes.txt
-          id=$(gh release view v0.2.0 --json databaseId --jq .databaseId)
+          printf '%s\n' 'Листамия 0.2.1 для Windows. Исправлено перетаскивание за заголовок и двойное нажатие. Оптимизированы отрисовка бумаги, текст и адаптивная компоновка. Включена синхронизация с частотой экрана. Трей и напоминания сохранены.' '' '<!-- Listamia-Windows-InstallerVersion: 0.2.1 -->' > notes.txt
+          gh release create v0.2.1 Listamia.exe SHA256SUMS.txt Listamia.cer --draft --target "$GITHUB_SHA" --title 'Листамия 0.2.1 для Windows' --notes-file notes.txt
+          id=$(gh release view v0.2.1 --json databaseId --jq .databaseId)
           uploaded=$(gh api "repos/$GH_REPO/releases/$id/assets" --jq '.[] | select(.name=="Listamia.exe" and .state=="uploaded") | .digest')
           test "$uploaded" = "sha256:$digest"
-          gh release edit v0.2.0 --draft=false --latest
+          gh release edit v0.2.1 --draft=false --latest

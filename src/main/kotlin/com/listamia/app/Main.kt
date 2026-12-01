@@ -4,12 +4,13 @@ import androidx.compose.animation.*
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.*
-import androidx.compose.foundation.window.WindowDraggableArea
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.ui.window.WindowScope
 import androidx.compose.ui.window.WindowState
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.ui.input.pointer.isPrimaryPressed
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import com.listamia.app.ui.*
@@ -55,6 +56,11 @@ import kotlinx.coroutines.flow.first
 import java.nio.file.Files
 import java.nio.file.Path
 import java.awt.Frame
+import java.awt.MouseInfo
+import java.awt.Point
+import java.awt.Toolkit
+import java.awt.Robot
+import java.awt.event.InputEvent
 import javax.swing.SwingUtilities
 import java.time.LocalDate
 import java.time.LocalDateTime
@@ -72,6 +78,10 @@ private val dark = darkColorScheme(primary = Color(0xffafc59d), background = Col
 
 // Explicit test argument only; the normal launcher never runs the resize harness.
 fun main(args: Array<String>) {
+    // Skiko's display-synchronized rendering selects the active monitor and GPU backend.
+    // No application FPS timer or constant repaint loop; keep the driver's fallback.
+    System.setProperty("skiko.vsync.enabled", "true")
+    System.setProperty("skiko.vsync.framelimit.fallback.enabled", "true")
     val smoke = args.contentEquals(arrayOf("--ci-resize-smoke"))
     val directory = if (smoke) Path.of("resize-smoke-data").toAbsolutePath() else DiaryStore.defaultPath().parent
     val instance = DesktopInstance.acquireOrShow(directory) ?: return
@@ -128,7 +138,7 @@ private fun launchDiary(instance: DesktopInstance, smoke: Boolean) = application
             MaterialTheme { Surface(Modifier.fillMaxSize()) { Box(contentAlignment = Alignment.Center) {
                 Column(horizontalAlignment=Alignment.CenterHorizontally) { Text("Не удалось открыть ежедневник.\n" + (opened.exceptionOrNull()?.message ?: "Ошибка базы данных")); Button(onClick=::exitApplication){Text("Закрыть")} }
             } } }
-        } else Diary(store, state, onExit = ::exitApplication, windowHeight = state.size.height, onHide = ::closeWindow, reminderMessages = reminderMessages,
+        } else Diary(store, state, onExit = ::exitApplication, onHide = ::closeWindow, reminderMessages = reminderMessages,
             showReminders = visible && !state.isMinimized, dismissReminders = { reminderMessages = emptyList() },
             onResizeObserved = if(smoke) { value -> observed = value } else null, smokeAppearance=smokeAppearance)
         if(smoke && report != null) {
@@ -188,6 +198,52 @@ private fun launchDiary(instance: DesktopInstance, smoke: Boolean) = application
                         }!!
                     }
                     log += "Maximize/restore: " + restored.mode
+                    // Exercise actual pointer input, not just programmatic window positioning.
+                    val desktop = WindowGeometry.screens().firstOrNull()
+                    if (desktop != null && desktop.width >= 760 && desktop.height >= 570) {
+                        SwingUtilities.invokeLater {
+                            window.setLocation(desktop.x + 20, desktop.y + 20)
+                            window.toFront()
+                            window.requestFocus()
+                        }
+                        delay(500)
+                        val before = window.location
+                        val titleX = before.x + 100
+                        val titleY = before.y + 20
+                        withContext(Dispatchers.IO) {
+                            val robot = Robot().apply { autoDelay = 35 }
+                            robot.mouseMove(titleX, titleY)
+                            robot.mousePress(InputEvent.BUTTON1_DOWN_MASK)
+                            try {
+                                repeat(10) { step -> robot.mouseMove(titleX + (step+1)*5, titleY + (step+1)*3) }
+                            } finally { robot.mouseRelease(InputEvent.BUTTON1_DOWN_MASK) }
+                        }
+                        withTimeout(5000) {
+                            while (kotlin.math.abs(window.x-before.x-50) > 8 || kotlin.math.abs(window.y-before.y-30) > 8) delay(50)
+                        }
+                        log += "Pointer drag: actual title bar moved window"
+                        delay(600)
+                        suspend fun doubleClickTitle() {
+                            val p = window.location
+                            withContext(Dispatchers.IO) {
+                                val robot = Robot().apply { autoDelay = 30 }
+                                robot.mouseMove(p.x + 100, p.y + 20)
+                                repeat(2) {
+                                    robot.mousePress(InputEvent.BUTTON1_DOWN_MASK)
+                                    robot.mouseRelease(InputEvent.BUTTON1_DOWN_MASK)
+                                }
+                            }
+                        }
+                        doubleClickTitle()
+                        withTimeout(5000) { while ((window.extendedState and Frame.MAXIMIZED_BOTH) != Frame.MAXIMIZED_BOTH) delay(50) }
+                        delay(650)
+                        doubleClickTitle()
+                        withTimeout(5000) { while ((window.extendedState and Frame.MAXIMIZED_BOTH) != 0) delay(50) }
+                        log += "Pointer double click: maximize and restore"
+                    } else {
+                        log += "Pointer smoke skipped: insufficient virtual desktop work area"
+                    }
+                    log += "Display refresh: " + window.graphicsConfiguration.device.displayMode.refreshRate + " Hz (reported, not measured FPS)"
                     val sample=LocalDate.of(2026,12,1)
                     check(sample.format(dateFormat)=="вторник, 1 декабря 2026"){"Russian locale unavailable: "+sample.format(dateFormat)}
                     check(YearMonth.from(sample).format(monthFormat)=="декабрь 2026"){"Russian month unavailable"}
@@ -244,7 +300,7 @@ private fun launchDiary(instance: DesktopInstance, smoke: Boolean) = application
 private data class ResizeObservation(val width:Float,val height:Float,val mode:WindowMode,val dock:Float,val appearance:Appearance,val pitch:Int,val row:Int)
 
 @Composable
-private fun WindowScope.Diary(store: DiaryStore, windowState: WindowState, onExit: () -> Unit, windowHeight: Dp, onHide:()->Unit, reminderMessages:List<String>, showReminders:Boolean, dismissReminders:()->Unit, onResizeObserved: ((ResizeObservation)->Unit)? = null, smokeAppearance:Appearance?=null) {
+private fun WindowScope.Diary(store: DiaryStore, windowState: WindowState, onExit: () -> Unit, onHide:()->Unit, reminderMessages:List<String>, showReminders:Boolean, dismissReminders:()->Unit, onResizeObserved: ((ResizeObservation)->Unit)? = null, smokeAppearance:Appearance?=null) {
     var selected by remember { mutableStateOf(LocalDate.now()) }
     var month by remember { mutableStateOf(YearMonth.from(selected)) }
     var rows by remember { mutableStateOf(emptyList<TaskEntity>()) }
@@ -264,7 +320,7 @@ private fun WindowScope.Diary(store: DiaryStore, windowState: WindowState, onExi
     var drawerOpen by remember { mutableStateOf(false) }
     val sidebarScroll = rememberScrollState()
     val paperScroll = key(selected) { rememberScrollState() }
-    val dialogHeight = (windowHeight - 190.dp).coerceIn(100.dp,440.dp)
+    val dialogHeight by remember(windowState) { derivedStateOf { (windowState.size.height - 190.dp).coerceIn(100.dp,440.dp) } }
     val latestPanel by rememberUpdatedState(preferredPanel)
     LaunchedEffect(preferredPanel) {
         delay(400)
@@ -279,6 +335,12 @@ private fun WindowScope.Diary(store: DiaryStore, windowState: WindowState, onExi
     LaunchedEffect(selected) { attempt { refresh() } }
     val tasks = remember(rows,selected) { Recurrence.tasksOn(rows,selected,LocalDateTime.now())
         .sortedWith(compareBy<TaskEntity> { it.status == TaskStatus.DONE }.thenBy { it.startMinute ?: 1440 }.thenBy { it.createdAtEpochMillis }) }
+    val sections = remember(tasks) { listOf("Приоритетные" to tasks.filter { it.priority },
+        "Работа" to tasks.filter { !it.priority && it.category == TaskCategory.WORK },
+        "Личные" to tasks.filter { !it.priority && it.category == TaskCategory.PERSONAL }) }
+    val completed = remember(tasks) { tasks.count { it.status == TaskStatus.DONE } }
+    val dateTitle = remember(selected) { selected.format(dateFormat).replaceFirstChar { it.titlecase(ru) } }
+    val coverBrush = remember { Brush.linearGradient(listOf(Color(0xff435b43),Color(0xff819477))) }
     MaterialTheme(colorScheme = if(darkMode) dark else light) {
       CompositionLocalProvider(LocalAppearance provides effectiveAppearance) {
         val grid = paperGrid()
@@ -301,11 +363,9 @@ private fun WindowScope.Diary(store: DiaryStore, windowState: WindowState, onExi
                 if(onResizeObserved != null) SideEffect { onResizeObserved(ResizeObservation(maxWidth.value,maxHeight.value,metrics.mode,dock,effectiveAppearance,grid.pitch,grid.row)) }
                 val sideWidth = (metrics.drawerWidth * (1f-dock) + metrics.panelWidth*dock).dp
                 val pageStart = ((metrics.panelWidth+8f)*dock).dp
-                val paperWidth = (maxWidth.value-pageStart.value).coerceAtLeast(1f)
-                val narrowPage = paperWidth < 590f
                 val density = LocalDensity.current
                 Column(Modifier.fillMaxSize().padding(start=pageStart).clip(RoundedCornerShape(14.dp)).background(MaterialTheme.colorScheme.surface)) {
-                    Row(Modifier.fillMaxWidth().background(Brush.linearGradient(listOf(Color(0xff435b43),Color(0xff819477)))).padding(metrics.coverPadding.dp),
+                    Row(Modifier.fillMaxWidth().background(coverBrush).padding(metrics.coverPadding.dp),
                         verticalAlignment = Alignment.CenterVertically) {
                         AnimatedVisibility(visible=compact, enter=expandHorizontally()+fadeIn(), exit=shrinkHorizontally()+fadeOut()) {
                             TextButton(onClick={ drawerOpen = !drawerOpen }, modifier=Modifier.semantics { contentDescription = "Календарь и меню" }) {
@@ -313,7 +373,7 @@ private fun WindowScope.Diary(store: DiaryStore, windowState: WindowState, onExi
                             }
                         }
                         Column(Modifier.weight(1f)) {
-                            Text(selected.format(dateFormat).replaceFirstChar { it.titlecase(ru) },fontSize = metrics.coverFont.sp,
+                            Text(dateTitle,fontSize = metrics.coverFont.sp,
                                 color = Color.White,fontWeight = FontWeight.Bold,fontFamily = FontFamily.Serif)
                             Text("Личный ежедневник",color = Color.White,fontSize = 13.sp)
                         }
@@ -324,7 +384,7 @@ private fun WindowScope.Diary(store: DiaryStore, windowState: WindowState, onExi
                     Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp),verticalAlignment = Alignment.CenterVertically) {
                         TextButton(onClick = { select(selected.minusDays(1)) }) { Text("‹ День") }
                         Spacer(Modifier.weight(1f))
-                        Text("Выполнено: " + tasks.count { it.status == TaskStatus.DONE } + " / " + tasks.size,fontSize=13.sp)
+                        Text("Выполнено: " + completed + " / " + tasks.size,fontSize=13.sp)
                         Spacer(Modifier.weight(1f))
                         TextButton(onClick = { select(selected.plusDays(1)) }) { Text("День ›") }
                     }
@@ -332,9 +392,6 @@ private fun WindowScope.Diary(store: DiaryStore, windowState: WindowState, onExi
                         Column(Modifier.weight(1f).fillMaxWidth().sheet(paperScroll).verticalScroll(paperScroll)
                             .padding(start=alignedPaperInset(metrics.paperInset.dp.coerceAtLeast(28.dp)),end=16.dp,bottom=20.dp),
                             verticalArrangement=Arrangement.spacedBy(0.dp)) {
-                            val sections = listOf("Приоритетные" to tasks.filter { it.priority },
-                                "Работа" to tasks.filter { !it.priority && it.category == TaskCategory.WORK },
-                                "Личные" to tasks.filter { !it.priority && it.category == TaskCategory.PERSONAL })
                             sections.forEach { (heading, items) ->
                                 PaperText(heading,heading=true)
                                 if(items.isEmpty()) PaperText("Нет задач",small=true)
@@ -466,11 +523,59 @@ private fun TaskRow(task: TaskEntity,onStatus:(TaskStatus)->Unit,onEdit:()->Unit
     val color=MaterialTheme.colorScheme.primary
     val foreground=MaterialTheme.colorScheme.onPrimary
     fun maximize(){state.placement=if(state.placement==WindowPlacement.Maximized)WindowPlacement.Floating else WindowPlacement.Maximized}
+    val nativeWindow = window
     Row(Modifier.fillMaxWidth().height(42.dp).background(color),verticalAlignment=Alignment.CenterVertically) {
-        Box(Modifier.weight(1f)) {
-            WindowDraggableArea { Box(Modifier.fillMaxWidth().height(42.dp).pointerInput(state){detectTapGestures(onDoubleTap={maximize()})},contentAlignment=Alignment.CenterStart) {
-                Text("Листамия",Modifier.padding(start=16.dp),fontFamily=Handwriting,fontWeight=FontWeight.Bold,fontSize=28.sp,color=foreground)
-            } }
+        Box(Modifier.weight(1f).height(42.dp).pointerInput(nativeWindow, state) {
+            // A single recognizer owns the left-button gesture. Screen coordinates
+            // stay stable when the window moves underneath the pointer.
+            var lastClickAt = -1L
+            var lastClick: Point? = null
+            val doubleClickMs = (Toolkit.getDefaultToolkit().getDesktopProperty("awt.multiClickInterval") as? Int ?: 500).toLong()
+            awaitEachGesture {
+                val down = awaitFirstDown(requireUnconsumed = false)
+                if (!currentEvent.buttons.isPrimaryPressed) return@awaitEachGesture
+                val start = MouseInfo.getPointerInfo()?.location ?: return@awaitEachGesture
+                val origin = nativeWindow.location
+                val floating = state.placement == WindowPlacement.Floating
+                down.consume()
+                var dragged = false
+                var released = false
+                var clickAt = down.uptimeMillis
+                while (true) {
+                    val change = awaitPointerEvent().changes.firstOrNull { it.id == down.id } ?: break
+                    val pointer = MouseInfo.getPointerInfo()?.location ?: break
+                    if (!change.pressed) {
+                        change.consume()
+                        clickAt = change.uptimeMillis
+                        released = true
+                        break
+                    }
+                    val dx = pointer.x - start.x
+                    val dy = pointer.y - start.y
+                    if (!dragged && (kotlin.math.abs(dx) >= 4 || kotlin.math.abs(dy) >= 4)) dragged = true
+                    if (dragged && floating && state.placement == WindowPlacement.Floating) {
+                        val target = Point(origin.x + dx, origin.y + dy)
+                        if (nativeWindow.location != target) nativeWindow.location = target
+                    }
+                    change.consume()
+                }
+                if (released && !dragged) {
+                    val previous = lastClick
+                    if (previous != null && clickAt - lastClickAt in 0L..doubleClickMs && previous.distance(start) <= 4.0) {
+                        maximize()
+                        lastClick = null
+                        lastClickAt = -1L
+                    } else {
+                        lastClick = start
+                        lastClickAt = clickAt
+                    }
+                } else {
+                    lastClick = null
+                    lastClickAt = -1L
+                }
+            }
+        },contentAlignment=Alignment.CenterStart) {
+            Text("Листамия",Modifier.padding(start=16.dp),fontFamily=Handwriting,fontWeight=FontWeight.Bold,fontSize=28.sp,color=foreground)
         }
         TextButton(onClick={state.isMinimized=true},modifier=Modifier.width(44.dp).semantics{contentDescription="Свернуть"}){Text("−",color=foreground,fontSize=20.sp)}
         TextButton(onClick={maximize()},modifier=Modifier.width(44.dp).semantics{contentDescription="Развернуть или восстановить"}){Text(if(state.placement==WindowPlacement.Maximized)"❐"else"□",color=foreground,fontSize=18.sp)}
