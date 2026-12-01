@@ -71,8 +71,14 @@ private val dark = darkColorScheme(primary = Color(0xffafc59d), background = Col
     surface = Color(0xff303831), onSurface = Color(0xffe8e4d8), onBackground = Color(0xffe8e4d8))
 
 // Explicit test argument only; the normal launcher never runs the resize harness.
-fun main(args: Array<String>) = application {
+fun main(args: Array<String>) {
     val smoke = args.contentEquals(arrayOf("--ci-resize-smoke"))
+    val directory = if (smoke) Path.of("resize-smoke-data").toAbsolutePath() else DiaryStore.defaultPath().parent
+    val instance = DesktopInstance.acquireOrShow(directory) ?: return
+    instance.use { launchDiary(instance, smoke) }
+}
+
+private fun launchDiary(instance: DesktopInstance, smoke: Boolean) = application {
     val report = remember { if(smoke) Path.of("resize-smoke.txt").toAbsolutePath() else null }
     val opened = remember { runCatching {
         DiaryStore(if(smoke) Path.of("resize-smoke-data","diary.db").toAbsolutePath() else DiaryStore.defaultPath())
@@ -86,13 +92,44 @@ fun main(args: Array<String>) = application {
         position = WindowPosition.Absolute(geometry.x.dp, geometry.y.dp),
         width = geometry.width.dp, height = geometry.height.dp
     )
-    Window(onCloseRequest = ::exitApplication, title = "Листамия", icon = painterResource("brand/listamia.png"), undecorated = true, state = state) {
+    var visible by remember { mutableStateOf(true) }
+    var frame by remember { mutableStateOf<java.awt.Frame?>(null) }
+    var tray by remember { mutableStateOf<DesktopTray?>(null) }
+    var reminderMessages by remember { mutableStateOf(emptyList<String>()) }
+    fun restore() {
+        visible = true
+        state.isMinimized = false
+        SwingUtilities.invokeLater {
+            frame?.let { window ->
+                window.isVisible = true
+                window.extendedState = window.extendedState and Frame.ICONIFIED.inv()
+                window.toFront()
+                window.requestFocus()
+            }
+        }
+    }
+    fun closeWindow() {
+        if (tray != null) visible = false else exitApplication()
+    }
+    DisposableEffect(Unit) {
+        val installed = DesktopTray.install(::restore, ::exitApplication)
+        tray = installed
+        onDispose { installed?.close() }
+    }
+    LaunchedEffect(instance) { instance.listen(::restore) }
+    if (!smoke && store != null) RunningReminders(store) { messages ->
+        reminderMessages = (reminderMessages + messages).takeLast(20)
+        tray?.notify(messages)
+    }
+    Window(onCloseRequest = ::closeWindow, visible = visible, title = "Листамия", icon = painterResource("brand/listamia.png"), undecorated = true, state = state) {
+        SideEffect { frame = window }
         PersistWindowGeometry(window, store, geometry)
         if (store == null) {
             MaterialTheme { Surface(Modifier.fillMaxSize()) { Box(contentAlignment = Alignment.Center) {
                 Column(horizontalAlignment=Alignment.CenterHorizontally) { Text("Не удалось открыть ежедневник.\n" + (opened.exceptionOrNull()?.message ?: "Ошибка базы данных")); Button(onClick=::exitApplication){Text("Закрыть")} }
             } } }
-        } else Diary(store, state, onExit = ::exitApplication, windowHeight = state.size.height, remindersEnabled = !smoke,
+        } else Diary(store, state, onExit = ::exitApplication, windowHeight = state.size.height, onHide = ::closeWindow, reminderMessages = reminderMessages,
+            showReminders = visible && !state.isMinimized, dismissReminders = { reminderMessages = emptyList() },
             onResizeObserved = if(smoke) { value -> observed = value } else null, smokeAppearance=smokeAppearance)
         if(smoke && report != null) {
             LaunchedEffect(Unit) {
@@ -167,6 +204,23 @@ fun main(args: Array<String>) = application {
                     log += "Audio enumeration: inputs="+audio.first+" outputs="+audio.second
                     val cameraList=withContext(Dispatchers.IO){CameraService.list()}
                     log += "Camera enumeration: "+cameraList.size+" device(s), no capture"
+                    // Launch the packaged executable twice as a shortcut would.
+                    // Both children use the smoke profile and must signal this window.
+                    val exe = ProcessHandle.current().info().command().orElseThrow()
+                    check(tray != null) { "Windows tray icon could not be installed" }
+                    closeWindow()
+                    withTimeout(5000) { while (window.isShowing) delay(50) }
+                    tray?.notify(listOf("Проверка напоминания"))
+                    val children = List(2) { ProcessBuilder(exe, "--ci-resize-smoke").start() }
+                    try {
+                        withTimeout(15000) {
+                            while (children.any { it.isAlive } || !window.isShowing || state.isMinimized) delay(50)
+                        }
+                        check(children.all { it.exitValue() == 0 })
+                    } finally {
+                        children.filter { it.isAlive }.forEach { it.destroyForcibly() }
+                    }
+                    log += "Tray smoke: window hidden, notification requested, two launches restored primary"
                     log += "PASS"
                 } catch(e: Exception) {
                     log += "FAIL: ${e.javaClass.simpleName}: ${e.message}"
@@ -183,7 +237,7 @@ fun main(args: Array<String>) = application {
 private data class ResizeObservation(val width:Float,val height:Float,val mode:WindowMode,val dock:Float,val appearance:Appearance,val pitch:Int,val row:Int)
 
 @Composable
-private fun WindowScope.Diary(store: DiaryStore, windowState: WindowState, onExit: () -> Unit, windowHeight: Dp, remindersEnabled:Boolean, onResizeObserved: ((ResizeObservation)->Unit)? = null, smokeAppearance:Appearance?=null) {
+private fun WindowScope.Diary(store: DiaryStore, windowState: WindowState, onExit: () -> Unit, windowHeight: Dp, onHide:()->Unit, reminderMessages:List<String>, showReminders:Boolean, dismissReminders:()->Unit, onResizeObserved: ((ResizeObservation)->Unit)? = null, smokeAppearance:Appearance?=null) {
     var selected by remember { mutableStateOf(LocalDate.now()) }
     var month by remember { mutableStateOf(YearMonth.from(selected)) }
     var rows by remember { mutableStateOf(emptyList<TaskEntity>()) }
@@ -193,8 +247,6 @@ private fun WindowScope.Diary(store: DiaryStore, windowState: WindowState, onExi
     val darkMode = effectiveAppearance.dark
     var settingsOpen by remember { mutableStateOf(false) }
     var devicesOpen by remember { mutableStateOf(false) }
-    var reminderMessages by remember { mutableStateOf(emptyList<String>()) }
-    if(remindersEnabled) RunningReminders(store) { messages -> reminderMessages=(reminderMessages+messages).takeLast(20) }
     fun applyAppearance(a:Appearance) { store.setPreference("appearance.v1",a.encode()); appearance=a }
     var error by remember { mutableStateOf<String?>(null) }
     var editor by remember { mutableStateOf<TaskEntity?>(null) }
@@ -230,7 +282,7 @@ private fun WindowScope.Diary(store: DiaryStore, windowState: WindowState, onExi
             onExit = onExit, dialogHeight = dialogHeight
         ) { openUpdates, updatesEnabled ->
         Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
-            TitleBar(windowState,onExit)
+            TitleBar(windowState,onHide)
             Surface(Modifier.weight(1f).fillMaxWidth(),color = MaterialTheme.colorScheme.background) {
             BoxWithConstraints(Modifier.fillMaxSize().padding(8.dp).clipToBounds()) {
                 val metrics = AdaptiveLayout.forWidth(maxWidth.value,preferredPanel)
@@ -327,10 +379,10 @@ private fun WindowScope.Diary(store: DiaryStore, windowState: WindowState, onExi
         if(editingNote) NoteEditorDialog(store,selected,note,dialogHeight,
             onClose = { attempt{refresh()}; editingNote=false },
             onDay = { day -> select(day); attempt{refresh()} })
-        if(reminderMessages.isNotEmpty()&&!creating&&editor==null&&!editingNote&&!settingsOpen&&!devicesOpen&&deleting==null&&error==null) {
-            AlertDialog(onDismissRequest={reminderMessages=emptyList()},title={Text("Напоминания")},
+        if(showReminders&&reminderMessages.isNotEmpty()&&!creating&&editor==null&&!editingNote&&!settingsOpen&&!devicesOpen&&deleting==null&&error==null) {
+            AlertDialog(onDismissRequest=dismissReminders,title={Text("Напоминания")},
                 text={Column(Modifier.heightIn(max=dialogHeight).verticalScroll(rememberScrollState())){reminderMessages.forEach{Text(it)}}},
-                confirmButton={TextButton(onClick={reminderMessages=emptyList()}){Text("Закрыть")}})
+                confirmButton={TextButton(onClick=dismissReminders){Text("Закрыть")}})
         }
         deleting?.let { task -> AlertDialog(onDismissRequest = { deleting = null },title = { Text("Удалить задачу?") },
             text = { Column(Modifier.heightIn(max=dialogHeight).verticalScroll(rememberScrollState())) { Text(task.title) } },confirmButton = { Button(onClick = { attempt { store.delete(task); refresh(); deleting = null } }) { Text("Удалить") } },
