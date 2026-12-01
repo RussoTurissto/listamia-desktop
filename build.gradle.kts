@@ -11,8 +11,17 @@ dependencies {
     implementation(compose.desktop.currentOs)
     implementation(compose.material3)
     implementation("org.jetbrains.kotlinx:kotlinx-serialization-json:1.8.1")
+    implementation("org.jetbrains.kotlinx:kotlinx-coroutines-swing:1.10.2")
     implementation("org.xerial:sqlite-jdbc:3.49.1.0")
     testImplementation(kotlin("test-junit"))
+}
+// The publisher fingerprint is public, but must be embedded at build time.
+val publisherPin = providers.environmentVariable("LISTAMIA_WINDOWS_CERT_SHA256").orElse("")
+tasks.processResources {
+    inputs.property("publisherPin", publisherPin)
+    filesMatching("update-publisher.sha256") {
+        filter { line: String -> line.replace("UNCONFIGURED", publisherPin.get().trim().uppercase()) }
+    }
 }
 compose.desktop {
     application {
@@ -21,7 +30,7 @@ compose.desktop {
             targetFormats(TargetFormat.Exe, TargetFormat.Msi)
             packageName = "Listamia"
             // Windows installer version must increase even between candidates.
-            packageVersion = "0.1.2"
+            packageVersion = "0.1.3"
             description = "Listamia personal diary"
             vendor = "Listamia"
             modules("java.sql", "java.logging", "java.naming", "jdk.unsupported")

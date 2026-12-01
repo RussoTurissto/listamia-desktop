@@ -23,6 +23,8 @@ jobs:
       - name: Unit tests and compile
         run: gradle --no-daemon clean test
       - name: Build application image
+        env:
+          LISTAMIA_WINDOWS_CERT_SHA256: ${{ github.ref == 'refs/heads/main' && github.event_name != 'pull_request' && secrets.LISTAMIA_WINDOWS_CERT_SHA256 || '' }}
         run: gradle --no-daemon createDistributable
       - name: Smoke test desktop launcher
         shell: pwsh
@@ -65,7 +67,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
         with:
-          name: listamia-windows-0.1.0-rc2-signed
+          name: listamia-windows-0.1.0-rc3-signed
           path: dist/
           if-no-files-found: error
           retention-days: 30

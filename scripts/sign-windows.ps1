@@ -64,11 +64,25 @@ try {
         Import-Certificate -FilePath $cer -CertStoreLocation 'Cert:\CurrentUser\Root' | Out-Null
         $addedRoot = $true
     }
+    # Ensure the installed app trusts exactly the same publisher as the signer.
+    Add-Type -AssemblyName System.IO.Compression.FileSystem
+    $pins = @()
+    foreach ($jar in Get-ChildItem (Join-Path $image 'app') -Recurse -Filter *.jar -File) {
+        $zip = [IO.Compression.ZipFile]::OpenRead($jar.FullName)
+        try {
+            $entry = $zip.GetEntry('update-publisher.sha256')
+            if ($entry) {
+                $reader = [IO.StreamReader]::new($entry.Open())
+                try { $pins += $reader.ReadToEnd().Trim().ToUpperInvariant() } finally { $reader.Dispose() }
+            }
+        } finally { $zip.Dispose() }
+    }
+    if ($pins.Count -ne 1 -or $pins[0] -ne $expected) { throw 'Application publisher pin missing or mismatched' }
     SignFile $launcher[0].FullName
     $launcherHash = (Get-FileHash -LiteralPath $launcher[0].FullName -Algorithm SHA256).Hash
     $dest = Join-Path $temp 'installer'
     New-Item -ItemType Directory -Path $dest | Out-Null
-    & (Join-Path $env:JAVA_HOME 'bin\jpackage.exe') --type exe --name Listamia --app-image $image --dest $dest --app-version 0.1.2 --vendor Listamia --description 'Listamia personal diary' --win-menu --win-menu-group Listamia --win-shortcut --win-per-user-install --win-dir-chooser --win-upgrade-uuid 'a9152aa0-5878-47d1-9799-72c1c06ff90a'
+    & (Join-Path $env:JAVA_HOME 'bin\jpackage.exe') --type exe --name Listamia --app-image $image --dest $dest --app-version 0.1.3 --vendor Listamia --description 'Listamia personal diary' --win-menu --win-menu-group Listamia --win-shortcut --win-per-user-install --win-dir-chooser --win-upgrade-uuid 'a9152aa0-5878-47d1-9799-72c1c06ff90a'
     if ($LASTEXITCODE -ne 0) { throw 'jpackage failed' }
     if ((Get-FileHash -LiteralPath $launcher[0].FullName -Algorithm SHA256).Hash -ne $launcherHash) { throw 'Packaging modified the signed launcher' }
     AssertSignature $launcher[0].FullName
@@ -76,12 +90,12 @@ try {
     if ($installers.Count -ne 1 -or $installers[0].Length -lt 1000000) { throw 'Installer missing or invalid' }
     SignFile $installers[0].FullName
     New-Item -ItemType Directory -Force dist | Out-Null
-    $out = 'dist/Listamia-0.1.0-rc2.exe'
+    $out = 'dist/Listamia-0.1.0-rc3.exe'
     Copy-Item -LiteralPath $installers[0].FullName -Destination $out
     Copy-Item -LiteralPath $cer -Destination 'dist/Listamia.cer'
     AssertSignature $out
     $hash = (Get-FileHash -LiteralPath $out -Algorithm SHA256).Hash.ToLowerInvariant()
-    "$hash  Listamia-0.1.0-rc2.exe" | Set-Content -Encoding ascii dist/SHA256SUMS.txt
+    "$hash  Listamia-0.1.0-rc3.exe" | Set-Content -Encoding ascii dist/SHA256SUMS.txt
     "Launcher SHA-256: $launcherHash" | Write-Host
     Get-Content dist/SHA256SUMS.txt
 } finally {

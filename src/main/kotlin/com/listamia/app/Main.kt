@@ -21,6 +21,8 @@ import androidx.compose.ui.window.application
 import androidx.compose.ui.window.rememberWindowState
 import com.listamia.app.data.*
 import com.listamia.app.domain.Recurrence
+import com.listamia.app.update.UpdateControls
+import com.listamia.app.update.UpdateVersion
 import java.awt.Dimension
 import java.time.LocalDate
 import java.time.LocalDateTime
@@ -38,7 +40,7 @@ private val dark = darkColorScheme(primary = Color(0xffafc59d), background = Col
 
 fun main() = application {
     val opened = remember { runCatching { DiaryStore(DiaryStore.defaultPath()) } }
-    Window(onCloseRequest = ::exitApplication, title = "Листамия — 0.1.0-rc2",
+    Window(onCloseRequest = ::exitApplication, title = "Листамия — " + UpdateVersion.DISPLAY,
         state = rememberWindowState(width = 1100.dp, height = 780.dp)) {
         LaunchedEffect(Unit) { window.minimumSize = Dimension(760,520) }
         val store = opened.getOrNull()
@@ -46,12 +48,12 @@ fun main() = application {
             MaterialTheme { Surface(Modifier.fillMaxSize()) { Box(contentAlignment = Alignment.Center) {
                 Text("Не удалось открыть ежедневник.\n" + (opened.exceptionOrNull()?.message ?: "Ошибка базы данных"))
             } } }
-        } else Diary(store)
+        } else Diary(store, onExit = ::exitApplication)
     }
 }
 
 @Composable
-private fun Diary(store: DiaryStore) {
+private fun Diary(store: DiaryStore, onExit: () -> Unit) {
     var selected by remember { mutableStateOf(LocalDate.now()) }
     var month by remember { mutableStateOf(YearMonth.from(selected)) }
     var rows by remember { mutableStateOf(emptyList<TaskEntity>()) }
@@ -85,7 +87,11 @@ private fun Diary(store: DiaryStore) {
                         Text("Тёмная тема",Modifier.weight(1f))
                         Switch(darkMode,{ value -> attempt { store.setPreference("theme",if(value) "DARK" else "LIGHT"); darkMode = value } })
                     }
-                    Text("Windows · 0.1.0-rc2", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    UpdateControls(
+                        blocked = creating || editor != null || editingNote || deleting != null || error != null,
+                        onExit = onExit
+                    )
+                    Text("Windows · " + UpdateVersion.DISPLAY, fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
                 Column(Modifier.weight(1f).fillMaxHeight().clip(RoundedCornerShape(14.dp)).background(MaterialTheme.colorScheme.surface)) {
                     Box(Modifier.fillMaxWidth().background(Brush.linearGradient(listOf(Color(0xff435b43),Color(0xff819477)))).padding(18.dp)) {
