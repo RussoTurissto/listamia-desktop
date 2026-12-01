@@ -36,34 +36,18 @@ jobs:
           $smokeDir = Join-Path $env:RUNNER_TEMP ("listamia-smoke-" + [Guid]::NewGuid().ToString('N'))
           Copy-Item -LiteralPath $exe.Directory.FullName -Destination $smokeDir -Recurse
           $smokeExe = Join-Path $smokeDir 'Listamia.exe'
-          $process = Start-Process -FilePath $smokeExe -WorkingDirectory $smokeDir -PassThru
+          $report = Join-Path $smokeDir 'resize-smoke.txt'
+          $process = Start-Process -FilePath $smokeExe -ArgumentList '--ci-resize-smoke' -WorkingDirectory $smokeDir -PassThru
           try {
-            Start-Sleep -Seconds 8
-            if ($process.HasExited) { throw "Launcher exited unexpectedly: $($process.ExitCode)" }
-            Add-Type @'
-          using System;
-          using System.Runtime.InteropServices;
-          public static class ListamiaResize {
-              [DllImport("user32.dll")] public static extern bool SetWindowPos(IntPtr hwnd,IntPtr after,int x,int y,int cx,int cy,uint flags);
-              [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr hwnd,int cmd);
-          }
-          '@
-            $process.Refresh()
-            $hwnd = $process.MainWindowHandle
-            if ($hwnd -eq [IntPtr]::Zero) { throw 'No main window for resize smoke test' }
-            foreach ($size in @(@(480,360),@(700,500),@(820,600),@(1100,780),@(1440,900),@(700,500))) {
-              if (-not [ListamiaResize]::SetWindowPos($hwnd,[IntPtr]::Zero,20,20,$size[0],$size[1],0x0014)) { throw 'Resize failed' }
-              Start-Sleep -Milliseconds 400
-              $process.Refresh()
-              if ($process.HasExited) { throw 'Launcher crashed during resize' }
-              Write-Host "Resize smoke: $($size[0]) x $($size[1])"
+            if (-not $process.WaitForExit(90000)) {
+              if (Test-Path -LiteralPath $report) { Get-Content -LiteralPath $report | Write-Host }
+              throw 'In-process resize smoke timed out'
             }
-            [void][ListamiaResize]::ShowWindow($hwnd,3)
-            Start-Sleep -Milliseconds 500
-            [void][ListamiaResize]::ShowWindow($hwnd,9)
-            Start-Sleep -Milliseconds 500
-            $process.Refresh()
-            if ($process.HasExited) { throw 'Launcher crashed during maximize/restore' }
+            if (-not (Test-Path -LiteralPath $report)) { throw "No resize report; launcher exit $($process.ExitCode)" }
+            $lines = @(Get-Content -LiteralPath $report)
+            $lines | Write-Host
+            if ($process.ExitCode -ne 0 -or $lines.Count -lt 7 -or $lines[-1] -ne 'PASS') { throw 'Resize smoke failed' }
+            if (@($lines | Where-Object { $_ -like 'Resize smoke:*' }).Count -ne 5) { throw 'Incomplete resize report' }
           } finally {
             if (-not $process.HasExited) {
               $process.Kill($true)

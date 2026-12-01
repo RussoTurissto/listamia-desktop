@@ -37,6 +37,11 @@ import com.listamia.app.update.UpdateControls
 import com.listamia.app.update.UpdateVersion
 import com.listamia.app.window.*
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.flow.first
+import java.nio.file.Files
+import java.nio.file.Path
+import java.awt.Frame
 import java.time.LocalDate
 import java.time.LocalDateTime
 import java.time.YearMonth
@@ -51,8 +56,14 @@ private val light = lightColorScheme(primary = Color(0xff536c48), background = C
 private val dark = darkColorScheme(primary = Color(0xffafc59d), background = Color(0xff222623),
     surface = Color(0xff303831), onSurface = Color(0xffe8e4d8), onBackground = Color(0xffe8e4d8))
 
-fun main() = application {
-    val opened = remember { runCatching { DiaryStore(DiaryStore.defaultPath()) } }
+// Explicit test argument only; the normal launcher never runs the resize harness.
+fun main(args: Array<String>) = application {
+    val smoke = args.contentEquals(arrayOf("--ci-resize-smoke"))
+    val report = remember { if(smoke) Path.of("resize-smoke.txt").toAbsolutePath() else null }
+    val opened = remember { runCatching {
+        DiaryStore(if(smoke) Path.of("resize-smoke-data","diary.db").toAbsolutePath() else DiaryStore.defaultPath())
+    } }
+    var observed by remember { mutableStateOf<ResizeObservation?>(null) }
     val store = opened.getOrNull()
     val geometry = remember { WindowGeometry.restore(store) }
     val state = rememberWindowState(
@@ -66,12 +77,61 @@ fun main() = application {
             MaterialTheme { Surface(Modifier.fillMaxSize()) { Box(contentAlignment = Alignment.Center) {
                 Text("Не удалось открыть ежедневник.\n" + (opened.exceptionOrNull()?.message ?: "Ошибка базы данных"))
             } } }
-        } else Diary(store, onExit = ::exitApplication, windowHeight = state.size.height)
+        } else Diary(store, onExit = ::exitApplication, windowHeight = state.size.height,
+            onResizeObserved = if(smoke) { value -> observed = value } else null)
+        if(smoke && report != null) {
+            LaunchedEffect(Unit) {
+                val log = mutableListOf<String>()
+                try {
+                    check(store != null) { "Smoke database could not open" }
+                    state.placement = WindowPlacement.Floating
+                    val sizes = listOf(520 to 420, 690 to 500, 900 to 600, 1200 to 780, 690 to 500)
+                    val modes = listOf(WindowMode.COMPACT,WindowMode.COMPACT,WindowMode.MEDIUM,WindowMode.EXPANDED,WindowMode.COMPACT)
+                    sizes.forEachIndexed { index, (width,height) ->
+                        state.size = DpSize(width.dp,height.dp)
+                        val actual = withTimeout(8000) {
+                            snapshotFlow { observed }.first { value ->
+                                value != null && value.mode == modes[index] &&
+                                    kotlin.math.abs(value.width-width) < 70f &&
+                                    kotlin.math.abs(value.height-height) < 100f &&
+                                    kotlin.math.abs(value.dock-(if(value.mode==WindowMode.COMPACT) 0f else 1f)) < 0.02f
+                            }!!
+                        }
+                        delay(250)
+                        check(window.isDisplayable && window.width>0 && window.height>0) { "Window not displayable" }
+                        log += "Resize smoke: requested ${width}x${height}; layout ${actual.width}x${actual.height}; ${actual.mode}"
+                        Files.write(report,log)
+                    }
+                    state.placement = WindowPlacement.Maximized
+                    withTimeout(8000) {
+                        while((window.extendedState and Frame.MAXIMIZED_BOTH) != Frame.MAXIMIZED_BOTH) delay(50)
+                    }
+                    delay(300)
+                    state.placement = WindowPlacement.Floating
+                    withTimeout(8000) {
+                        while((window.extendedState and Frame.MAXIMIZED_BOTH) != 0) delay(50)
+                    }
+                    val restored = withTimeout(8000) {
+                        snapshotFlow { observed }.first { it?.mode == WindowMode.COMPACT && it.dock < 0.02f }!!
+                    }
+                    log += "Maximize/restore: ${restored.mode}"
+                    log += "PASS"
+                } catch(e: Exception) {
+                    log += "FAIL: ${e.javaClass.simpleName}: ${e.message}"
+                    log += "Last layout: $observed; native window: ${window.width}x${window.height}"
+                } finally {
+                    Files.write(report,log)
+                    exitApplication()
+                }
+            }
+        }
     }
 }
 
+private data class ResizeObservation(val width: Float,val height: Float,val mode: WindowMode,val dock: Float)
+
 @Composable
-private fun Diary(store: DiaryStore, onExit: () -> Unit, windowHeight: Dp) {
+private fun Diary(store: DiaryStore, onExit: () -> Unit, windowHeight: Dp, onResizeObserved: ((ResizeObservation)->Unit)? = null) {
     var selected by remember { mutableStateOf(LocalDate.now()) }
     var month by remember { mutableStateOf(YearMonth.from(selected)) }
     var rows by remember { mutableStateOf(emptyList<TaskEntity>()) }
@@ -116,6 +176,7 @@ private fun Diary(store: DiaryStore, onExit: () -> Unit, windowHeight: Dp) {
                 // Follow continuous resize directly. Animate only the change of navigation mode.
                 val dock by animateFloatAsState(if (compact) 0f else 1f,tween(220))
                 val visible by animateFloatAsState(if (!compact || drawerOpen) 1f else 0f,tween(220))
+                if(onResizeObserved != null) SideEffect { onResizeObserved(ResizeObservation(maxWidth.value,maxHeight.value,metrics.mode,dock)) }
                 val sideWidth = (metrics.drawerWidth * (1f-dock) + metrics.panelWidth*dock).dp
                 val pageStart = ((metrics.panelWidth+8f)*dock).dp
                 val paperWidth = (maxWidth.value-pageStart.value).coerceAtLeast(1f)
