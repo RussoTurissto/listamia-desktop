@@ -39,7 +39,7 @@ jobs:
           $report = Join-Path $smokeDir 'resize-smoke.txt'
           $process = Start-Process -FilePath $smokeExe -ArgumentList '--ci-resize-smoke' -WorkingDirectory $smokeDir -PassThru
           try {
-            if (-not $process.WaitForExit(90000)) {
+            if (-not $process.WaitForExit(150000)) {
               if (Test-Path -LiteralPath $report) { Get-Content -LiteralPath $report | Write-Host }
               throw 'In-process resize smoke timed out'
             }
@@ -48,6 +48,9 @@ jobs:
             $lines | Write-Host
             if ($process.ExitCode -ne 0 -or $lines.Count -lt 7 -or $lines[-1] -ne 'PASS') { throw 'Resize smoke failed' }
             if (@($lines | Where-Object { $_ -like 'Resize smoke:*' }).Count -ne 5) { throw 'Incomplete resize report' }
+            if (@($lines | Where-Object { $_ -like 'Appearance smoke:*' }).Count -ne 20) { throw 'Incomplete appearance report' }
+            if (@($lines | Where-Object { $_ -like 'Locale smoke:*' }).Count -ne 1) { throw 'Missing Russian locale check' }
+            if (@($lines | Where-Object { $_ -like 'Camera enumeration:*' }).Count -ne 1) { throw 'Missing camera enumeration check' }
           } finally {
             if (-not $process.HasExited) {
               $process.Kill($true)
@@ -68,7 +71,7 @@ jobs:
       - name: Check signing script syntax
         shell: pwsh
         run: |
-          foreach ($script in @('scripts/new-windows-certificate.ps1','scripts/sign-windows.ps1')) {
+          foreach ($script in @('scripts/new-windows-certificate.ps1','scripts/sign-windows.ps1','src/main/resources/media/camera.ps1')) {
             $tokens = $null
             $errors = $null
             [void][System.Management.Automation.Language.Parser]::ParseFile((Resolve-Path $script).Path,[ref]$tokens,[ref]$errors)

@@ -21,6 +21,7 @@ class DiaryStore(private val path: Path) {
                 s.execute("PRAGMA journal_mode=WAL")
                 val version = s.executeQuery("PRAGMA user_version").use { it.next(); it.getInt(1) }
                 require(version in 0..2) { "Версия базы данных не поддерживается" }
+                if(version==1) backupBeforeUpgrade(c)
             }
             c.autoCommit = false
             try {
@@ -38,6 +39,19 @@ class DiaryStore(private val path: Path) {
                 c.commit()
             } catch (e: Exception) { c.rollback(); throw e }
         }
+    }
+    // SQLite itself snapshots WAL-backed data. A failed backup aborts the migration.
+    private fun backupBeforeUpgrade(c:Connection) {
+        val backup=path.toAbsolutePath().resolveSibling("diary.pre-rc5-"+System.currentTimeMillis()+"-"+java.util.UUID.randomUUID().toString().take(8)+".db")
+        val temp=backup.resolveSibling(backup.fileName.toString()+".tmp")
+        try {
+            c.prepareStatement("VACUUM INTO ?").use{p->p.setString(1,temp.toString());p.execute()}
+            DriverManager.getConnection("jdbc:sqlite:"+temp).use{copy->
+                copy.createStatement().use{s->s.executeQuery("PRAGMA quick_check").use{r->require(r.next()&&r.getString(1)=="ok"){"Резервная копия не прошла проверку"}}}
+            }
+            try{Files.move(temp,backup,java.nio.file.StandardCopyOption.ATOMIC_MOVE)}
+            catch(_:java.nio.file.AtomicMoveNotSupportedException){Files.move(temp,backup)}
+        }catch(e:Exception){Files.deleteIfExists(temp);throw IllegalStateException("Не удалось создать резервную копию перед обновлением базы",e)}
     }
     private fun connection(): Connection = DriverManager.getConnection("jdbc:sqlite:" + path.toAbsolutePath()).apply {
         createStatement().use { it.execute("PRAGMA busy_timeout=5000") }
@@ -165,10 +179,18 @@ class DiaryStore(private val path: Path) {
             p.setString(1,key); p.executeQuery().use { r -> if(r.next()) r.getString(1) else null }
         }
     }
-    fun setPreference(key: String,value: String) {
-        connection().use { c -> c.prepareStatement("INSERT INTO preferences(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value").use {
-            it.setString(1,key); it.setString(2,value); it.executeUpdate()
-        } }
+    fun setPreference(key:String,value:String)=setPreferences(mapOf(key to value))
+    fun setPreferences(values:Map<String,String>) {
+        connection().use{c->
+            c.autoCommit=false
+            try{
+                c.prepareStatement("INSERT INTO preferences(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value").use{p->
+                    values.forEach{(key,value)->p.setString(1,key);p.setString(2,value);p.addBatch()}
+                    p.executeBatch()
+                }
+                c.commit()
+            }catch(e:Exception){c.rollback();throw e}
+        }
     }
     companion object {
         fun defaultPath(): Path {

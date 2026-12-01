@@ -70,7 +70,7 @@ internal fun imagePreview(path:Path):ImageBitmap {
         OutlinedButton(onClick={testMic=true},modifier=Modifier.fillMaxWidth(),enabled=!busy){Text("Проверить микрофон")}
         HorizontalDivider()
         ChoiceField("Камера",devices.camera,listOf("" to "Системная камера")+cameras.map{it.id to it.name}){change(devices.copy(camera=it,resolution=""));sizes=emptyList()}
-        ChoiceField("Разрешение",devices.resolution,listOf("" to "Автоматически")+sizes.map{(it.width.toString()+"x"+it.height) to it.label}){change(devices.copy(resolution=it))}
+        ChoiceField("Разрешение",devices.resolution,listOf("" to "Автоматически")+sizes.map{(it.width.toString()+"x"+it.height) to it.label}+(if(devices.resolution.isNotEmpty()&&sizes.none{it.width.toString()+"x"+it.height==devices.resolution})listOf(devices.resolution to devices.resolution.replace("x"," × ")+" (сохранено)")else emptyList())){change(devices.copy(resolution=it))}
         OutlinedButton(onClick={
             busy=true;scope.launch{
                 try{sizes=withContext(Dispatchers.IO){CameraService.sizes(devices.camera)};cameraError=null}

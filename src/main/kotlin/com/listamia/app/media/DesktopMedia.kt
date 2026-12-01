@@ -23,8 +23,8 @@ internal data class Devices(val microphone:String="",val output:String="",val ca
             store.preference("device.resolution").orEmpty())
     }
     fun write(store:DiaryStore){
-        store.setPreference("device.mic",microphone);store.setPreference("device.output",output);store.setPreference("device.camera",camera)
-        store.setPreference("device.rate",rate.toString());store.setPreference("device.resolution",resolution)
+        store.setPreferences(mapOf("device.mic" to microphone,"device.output" to output,"device.camera" to camera,
+            "device.rate" to rate.toString(),"device.resolution" to resolution))
     }
 }
 internal object AudioDevices {

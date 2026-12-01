@@ -108,6 +108,15 @@ internal val LocalGrid=staticCompositionLocalOf { PaperGrid(30,6,30) }
         }
     }
 }
+@Composable internal fun alignedPaperInset(desired:Dp):Dp {
+    val g=LocalGrid.current
+    val p=LocalAppearance.current.paper
+    if(p !in setOf(Paper.GRID,Paper.DOTS))return desired
+    return with(LocalDensity.current){
+        val left=24.dp.roundToPx();val delta=(desired.roundToPx()-left).coerceAtLeast(0)
+        (left+((delta+g.pitch-1)/g.pitch)*g.pitch).toDp()
+    }
+}
 internal fun alignedShift(baseline:Int,pitch:Int,inset:Int):Int {
     if(baseline<0||pitch<=0)return 0
     return (((baseline+inset+pitch-1)/pitch)*pitch-inset-baseline).coerceAtLeast(0)

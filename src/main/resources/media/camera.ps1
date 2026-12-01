@@ -4,11 +4,6 @@ $ProgressPreference='SilentlyContinue'
 Add-Type -AssemblyName System.Runtime.WindowsRuntime
 [Windows.Devices.Enumeration.DeviceInformation, Windows.Devices.Enumeration, ContentType=WindowsRuntime] | Out-Null
 [Windows.Devices.Enumeration.DeviceInformationCollection, Windows.Devices.Enumeration, ContentType=WindowsRuntime] | Out-Null
-[Windows.Media.Capture.MediaCapture, Windows.Media.Capture, ContentType=WindowsRuntime] | Out-Null
-[Windows.Media.Capture.MediaCaptureInitializationSettings, Windows.Media.Capture, ContentType=WindowsRuntime] | Out-Null
-[Windows.Storage.StorageFolder, Windows.Storage, ContentType=WindowsRuntime] | Out-Null
-[Windows.Storage.StorageFile, Windows.Storage, ContentType=WindowsRuntime] | Out-Null
-[Windows.Media.MediaProperties.ImageEncodingProperties, Windows.Media.MediaProperties, ContentType=WindowsRuntime] | Out-Null
 $methods=[System.WindowsRuntimeSystemExtensions].GetMethods()
 $generic=$methods | Where-Object { $_.Name -eq 'AsTask' -and $_.IsGenericMethodDefinition -and $_.GetParameters().Count -eq 1 -and $_.GetGenericArguments().Count -eq 1 } | Select-Object -First 1
 $action=$methods | Where-Object { $_.Name -eq 'AsTask' -and -not $_.IsGenericMethod -and $_.GetParameters().Count -eq 1 -and $_.GetParameters()[0].ParameterType.Name -eq 'IAsyncAction' } | Select-Object -First 1
@@ -23,18 +18,23 @@ function Wait-Action($operation) {
 $mode=$env:LISTAMIA_CAM_MODE
 if($mode -notin @('LIST','SIZES','PHOTO')){throw 'Invalid camera operation'}
 $collection=Wait-Result ([Windows.Devices.Enumeration.DeviceInformation]::FindAllAsync([Windows.Devices.Enumeration.DeviceClass]::VideoCapture)) ([Windows.Devices.Enumeration.DeviceInformationCollection])
-$devices=@($collection | ForEach-Object { @{id=$_.Id;name=$_.Name} })
+$devices=@($collection | Where-Object { $_ -and $_.Id } | ForEach-Object { @{id=$_.Id;name=$_.Name} })
 if($mode -eq 'LIST') {
     ConvertTo-Json -InputObject $devices -Compress
     exit 0
 }
+[Windows.Media.Capture.MediaCapture, Windows.Media.Capture, ContentType=WindowsRuntime] | Out-Null
+[Windows.Media.Capture.MediaCaptureInitializationSettings, Windows.Media.Capture, ContentType=WindowsRuntime] | Out-Null
+[Windows.Storage.StorageFolder, Windows.Storage, ContentType=WindowsRuntime] | Out-Null
+[Windows.Storage.StorageFile, Windows.Storage, ContentType=WindowsRuntime] | Out-Null
+[Windows.Media.MediaProperties.ImageEncodingProperties, Windows.Media.MediaProperties, ContentType=WindowsRuntime] | Out-Null
 if($devices.Count -eq 0){throw 'No camera devices'}
 $id=$env:LISTAMIA_CAM_ID
 if($id -and -not ($devices | Where-Object { $_.id -eq $id })){throw 'Selected camera is disconnected'}
-$settings=New-Object Windows.Media.Capture.MediaCaptureInitializationSettings
+$settings=[Windows.Media.Capture.MediaCaptureInitializationSettings]::new()
 $settings.StreamingCaptureMode=[Windows.Media.Capture.StreamingCaptureMode]::Video
 if($id){$settings.VideoDeviceId=$id}
-$capture=New-Object Windows.Media.Capture.MediaCapture
+$capture=[Windows.Media.Capture.MediaCapture]::new()
 try{
     Wait-Action ($capture.InitializeAsync($settings))
     $type=[Windows.Media.Capture.MediaStreamType]::Photo

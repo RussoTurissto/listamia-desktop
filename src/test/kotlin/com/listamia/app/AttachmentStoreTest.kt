@@ -47,6 +47,11 @@ class AttachmentStoreTest {
                 s.execute("PRAGMA user_version=1")
             }}
             val store=DiaryStore(db);assertEquals("DARK",store.preference("theme"));assertEquals("old",store.note(123)?.content);assertTrue(store.attachments("note:123").isEmpty())
+            val backup=Files.list(dir).use{stream->stream.filter{it.fileName.toString().startsWith("diary.pre-rc5-")&&it.fileName.toString().endsWith(".db")}.findFirst().orElseThrow()}
+            java.sql.DriverManager.getConnection("jdbc:sqlite:"+backup).use{c->c.createStatement().use{s->
+                s.executeQuery("PRAGMA user_version").use{assertTrue(it.next());assertEquals(1,it.getInt(1))}
+                s.executeQuery("SELECT content FROM daily_notes WHERE day=123").use{assertTrue(it.next());assertEquals("old",it.getString(1))}
+            }}
         }finally{dir.toFile().deleteRecursively()}
     }
 }

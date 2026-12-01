@@ -13,6 +13,10 @@ import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import com.listamia.app.ui.*
+import com.listamia.app.media.CameraService
+import com.listamia.app.media.AudioDevices
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import androidx.compose.foundation.gestures.Orientation
 import androidx.compose.foundation.gestures.draggable
 import androidx.compose.foundation.gestures.rememberDraggableState
@@ -74,6 +78,7 @@ fun main(args: Array<String>) = application {
         DiaryStore(if(smoke) Path.of("resize-smoke-data","diary.db").toAbsolutePath() else DiaryStore.defaultPath())
     } }
     var observed by remember { mutableStateOf<ResizeObservation?>(null) }
+    var smokeAppearance by remember { mutableStateOf<Appearance?>(null) }
     val store = opened.getOrNull()
     val geometry = remember { WindowGeometry.restore(store) }
     val state = rememberWindowState(
@@ -88,7 +93,7 @@ fun main(args: Array<String>) = application {
                 Column(horizontalAlignment=Alignment.CenterHorizontally) { Text("Не удалось открыть ежедневник.\n" + (opened.exceptionOrNull()?.message ?: "Ошибка базы данных")); Button(onClick=::exitApplication){Text("Закрыть")} }
             } } }
         } else Diary(store, state, onExit = ::exitApplication, windowHeight = state.size.height, remindersEnabled = !smoke,
-            onResizeObserved = if(smoke) { value -> observed = value } else null)
+            onResizeObserved = if(smoke) { value -> observed = value } else null, smokeAppearance=smokeAppearance)
         if(smoke && report != null) {
             LaunchedEffect(Unit) {
                 val log = mutableListOf<String>()
@@ -146,6 +151,22 @@ fun main(args: Array<String>) = application {
                         }!!
                     }
                     log += "Maximize/restore: " + restored.mode
+                    val sample=LocalDate.of(2026,12,1)
+                    check(sample.format(dateFormat)=="вторник, 1 декабря 2026"){"Russian locale unavailable: "+sample.format(dateFormat)}
+                    check(YearMonth.from(sample).format(monthFormat)=="декабрь 2026"){"Russian month unavailable"}
+                    log += "Locale smoke: "+sample.format(dateFormat)
+                    for(paper in Paper.entries)for(night in listOf(false,true)){
+                        val next=Appearance(paper=paper,dark=night,handwriting=night,headingHandwriting=night)
+                        smokeAppearance=next
+                        val seen=withTimeout(5000){snapshotFlow{observed}.first{it?.appearance==next}!!}
+                        check(seen.pitch>0&&seen.row>=seen.pitch&&seen.row%seen.pitch==0)
+                        log += "Appearance smoke: "+paper.name+" dark="+night+" pitch="+seen.pitch+" row="+seen.row
+                        delay(60)
+                    }
+                    val audio=withContext(Dispatchers.IO){AudioDevices.list(true).size to AudioDevices.list(false).size}
+                    log += "Audio enumeration: inputs="+audio.first+" outputs="+audio.second
+                    val cameraList=withContext(Dispatchers.IO){CameraService.list()}
+                    log += "Camera enumeration: "+cameraList.size+" device(s), no capture"
                     log += "PASS"
                 } catch(e: Exception) {
                     log += "FAIL: ${e.javaClass.simpleName}: ${e.message}"
@@ -159,16 +180,17 @@ fun main(args: Array<String>) = application {
     }
 }
 
-private data class ResizeObservation(val width: Float,val height: Float,val mode: WindowMode,val dock: Float)
+private data class ResizeObservation(val width:Float,val height:Float,val mode:WindowMode,val dock:Float,val appearance:Appearance,val pitch:Int,val row:Int)
 
 @Composable
-private fun WindowScope.Diary(store: DiaryStore, windowState: WindowState, onExit: () -> Unit, windowHeight: Dp, remindersEnabled:Boolean, onResizeObserved: ((ResizeObservation)->Unit)? = null) {
+private fun WindowScope.Diary(store: DiaryStore, windowState: WindowState, onExit: () -> Unit, windowHeight: Dp, remindersEnabled:Boolean, onResizeObserved: ((ResizeObservation)->Unit)? = null, smokeAppearance:Appearance?=null) {
     var selected by remember { mutableStateOf(LocalDate.now()) }
     var month by remember { mutableStateOf(YearMonth.from(selected)) }
     var rows by remember { mutableStateOf(emptyList<TaskEntity>()) }
     var note by remember { mutableStateOf("") }
     var appearance by remember { mutableStateOf(runCatching { Appearance.read(store) }.getOrDefault(Appearance())) }
-    val darkMode = appearance.dark
+    val effectiveAppearance=smokeAppearance?:appearance
+    val darkMode = effectiveAppearance.dark
     var settingsOpen by remember { mutableStateOf(false) }
     var devicesOpen by remember { mutableStateOf(false) }
     var reminderMessages by remember { mutableStateOf(emptyList<String>()) }
@@ -199,7 +221,7 @@ private fun WindowScope.Diary(store: DiaryStore, windowState: WindowState, onExi
     val tasks = remember(rows,selected) { Recurrence.tasksOn(rows,selected,LocalDateTime.now())
         .sortedWith(compareBy<TaskEntity> { it.status == TaskStatus.DONE }.thenBy { it.startMinute ?: 1440 }.thenBy { it.createdAtEpochMillis }) }
     MaterialTheme(colorScheme = if(darkMode) dark else light) {
-      CompositionLocalProvider(LocalAppearance provides appearance) {
+      CompositionLocalProvider(LocalAppearance provides effectiveAppearance) {
         val grid = paperGrid()
         CompositionLocalProvider(LocalGrid provides grid) {
         // Updater and editor state live above adaptive layout branches.
@@ -217,7 +239,7 @@ private fun WindowScope.Diary(store: DiaryStore, windowState: WindowState, onExi
                 // Follow continuous resize directly. Animate only the change of navigation mode.
                 val dock by animateFloatAsState(if (compact) 0f else 1f,tween(220))
                 val visible by animateFloatAsState(if (!compact || drawerOpen) 1f else 0f,tween(220))
-                if(onResizeObserved != null) SideEffect { onResizeObserved(ResizeObservation(maxWidth.value,maxHeight.value,metrics.mode,dock)) }
+                if(onResizeObserved != null) SideEffect { onResizeObserved(ResizeObservation(maxWidth.value,maxHeight.value,metrics.mode,dock,effectiveAppearance,grid.pitch,grid.row)) }
                 val sideWidth = (metrics.drawerWidth * (1f-dock) + metrics.panelWidth*dock).dp
                 val pageStart = ((metrics.panelWidth+8f)*dock).dp
                 val paperWidth = (maxWidth.value-pageStart.value).coerceAtLeast(1f)
@@ -249,7 +271,7 @@ private fun WindowScope.Diary(store: DiaryStore, windowState: WindowState, onExi
                     }
                     key(selected) {
                         Column(Modifier.weight(1f).fillMaxWidth().sheet(paperScroll).verticalScroll(paperScroll)
-                            .padding(start=metrics.paperInset.dp.coerceAtLeast(28.dp),end=16.dp,bottom=20.dp),
+                            .padding(start=alignedPaperInset(metrics.paperInset.dp.coerceAtLeast(28.dp)),end=16.dp,bottom=20.dp),
                             verticalArrangement=Arrangement.spacedBy(0.dp)) {
                             val sections = listOf("Приоритетные" to tasks.filter { it.priority },
                                 "Работа" to tasks.filter { !it.priority && it.category == TaskCategory.WORK },
