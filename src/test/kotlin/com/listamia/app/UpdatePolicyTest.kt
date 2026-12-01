@@ -34,6 +34,12 @@ class UpdatePolicyTest {
         assertNull(ReleasePolicy.parse(metadata))
     }
 
+    @Test fun stable022IsOfferedTo021() {
+        val metadata = release(tag = "v0.2.2", code = "0.2.2")
+        assertEquals("0.2.2", assertNotNull(ReleasePolicy.parse(metadata,"0.2.1","0.2.1")).version)
+        assertNull(ReleasePolicy.parse(metadata))
+    }
+
     @Test fun stableIsNewerThanSameVersionRc() {
         val found = assertNotNull(fromRc5(release()))
         assertEquals("0.1.0",found.version)

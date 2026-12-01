@@ -93,7 +93,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
         with:
-          name: listamia-windows-0.2.1-signed
+          name: listamia-windows-0.2.2-signed
           path: dist/
           if-no-files-found: error
           retention-days: 30
@@ -106,14 +106,14 @@ jobs:
 
   publish:
     needs: windows
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && github.event.head_commit.message == 'Release Windows 0.2.1 Stable'
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && github.event.head_commit.message == 'Release Windows 0.2.2 Stable'
     runs-on: ubuntu-latest
     permissions:
       contents: write
     steps:
       - uses: actions/download-artifact@v4
         with:
-          name: listamia-windows-0.2.1-signed
+          name: listamia-windows-0.2.2-signed
           path: dist
       - name: Publish verified Windows installer
         working-directory: dist
@@ -124,9 +124,9 @@ jobs:
           set -euo pipefail
           sha256sum --check SHA256SUMS.txt
           digest=$(sha256sum Listamia.exe | cut -d' ' -f1)
-          printf '%s\n' 'Листамия 0.2.1 для Windows. Исправлено перетаскивание за заголовок и двойное нажатие. Оптимизированы отрисовка бумаги, текст и адаптивная компоновка. Включена синхронизация с частотой экрана. Трей и напоминания сохранены.' '' '<!-- Listamia-Windows-InstallerVersion: 0.2.1 -->' > notes.txt
-          gh release create v0.2.1 Listamia.exe SHA256SUMS.txt Listamia.cer --draft --target "$GITHUB_SHA" --title 'Листамия 0.2.1 для Windows' --notes-file notes.txt
-          id=$(gh release view v0.2.1 --json databaseId --jq .databaseId)
+          printf '%s\n' 'Листамия 0.2.2 для Windows. Новая скруглённая иконка с оригинальным знаком Android. Настройки цвета заголовков: единый, по значимости и индивидуальный, палитра и собственный HEX-цвет. Сохранены исправления окна, плавности, трея и напоминаний.' '' '<!-- Listamia-Windows-InstallerVersion: 0.2.2 -->' > notes.txt
+          gh release create v0.2.2 Listamia.exe SHA256SUMS.txt Listamia.cer --draft --target "$GITHUB_SHA" --title 'Листамия 0.2.2 для Windows' --notes-file notes.txt
+          id=$(gh release view v0.2.2 --json databaseId --jq .databaseId)
           uploaded=$(gh api "repos/$GH_REPO/releases/$id/assets" --jq '.[] | select(.name=="Listamia.exe" and .state=="uploaded") | .digest')
           test "$uploaded" = "sha256:$digest"
-          gh release edit v0.2.1 --draft=false --latest
+          gh release edit v0.2.2 --draft=false --latest

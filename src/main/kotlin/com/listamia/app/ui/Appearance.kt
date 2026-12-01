@@ -46,17 +46,75 @@ internal enum class Ink(val label:String,val light:Long,val dark:Long) {
     GREEN("Зелёные",0xFF28603A,0xFFB0E0B9),BURGUNDY("Бордовые",0xFF852B49,0xFFF5B2C7),
     VIOLET("Фиолетовые",0xFF65408C,0xFFD6BFFF)
 }
+// Same heading modes, palette and suggested colours as Listamia Android.
+internal enum class HeadingColorMode(val label:String) {
+    UNIFORM("Единый цвет"), IMPORTANCE("По значимости"), INDIVIDUAL("Индивидуальный")
+}
+internal enum class HeadingSection(val label:String,val suggested:Int) {
+    PRIORITY("Приоритетные",0xFFA43737.toInt()), WORK("Работа",0xFF315C91.toInt()),
+    PERSONAL("Личные",0xFF36734C.toInt()), NOTES("Заметки дня",0xFF79509A.toInt())
+}
+internal val headingPalette = listOf("Автоматический" to null, "Чёрный" to 0xFF292929.toInt(),
+    "Коричневый" to 0xFF79513B.toInt(), "Синий" to 0xFF28558C.toInt(),
+    "Зелёный" to 0xFF326B45.toInt(), "Красный" to 0xFFA43737.toInt(),
+    "Бордовый" to 0xFF8C3448.toInt(), "Фиолетовый" to 0xFF7950A0.toInt(),
+    "Графитовый" to 0xFF63656D.toInt(), "Золотистый" to 0xFFA17A32.toInt())
+internal fun parseHeadingHex(value:String):Int? = value.removePrefix("#").takeIf {
+    it.length==6 && it.all { c -> c in '0'..'9' || c in 'a'..'f' || c in 'A'..'F' }
+}?.toIntOrNull(16)?.or(0xFF000000.toInt())
+private fun colorHex(color:Int) = String.format(java.util.Locale.ROOT,"%06X",color and 0xFFFFFF)
+internal fun headingColorLabel(color:Int?):String = headingPalette.firstOrNull { it.second==color }?.first
+    ?: if(color==null) "Автоматический" else "#"+colorHex(color)
+
 internal data class Appearance(val paper:Paper=Paper.LINED,val ink:Ink=Ink.DEFAULT,
-    val handwriting:Boolean=false,val headingHandwriting:Boolean=false,val texture:Boolean=true,val dark:Boolean=false) {
-    fun encode()=listOf(paper.name,ink.name,handwriting,headingHandwriting,texture,dark).joinToString("|")
+    val handwriting:Boolean=false,val headingHandwriting:Boolean=false,val texture:Boolean=true,val dark:Boolean=false,
+    val headingColorMode:HeadingColorMode=HeadingColorMode.UNIFORM,val headingColor:Int?=null,
+    val priorityColor:Int?=null,val workColor:Int?=null,val personalColor:Int?=null,val notesColor:Int?=null) {
+    fun sectionColor(section:HeadingSection):Int? = when(section) {
+        HeadingSection.PRIORITY -> priorityColor; HeadingSection.WORK -> workColor
+        HeadingSection.PERSONAL -> personalColor; HeadingSection.NOTES -> notesColor
+    }
+    fun withSectionColor(section:HeadingSection,color:Int?):Appearance = when(section) {
+        HeadingSection.PRIORITY -> copy(priorityColor=color); HeadingSection.WORK -> copy(workColor=color)
+        HeadingSection.PERSONAL -> copy(personalColor=color); HeadingSection.NOTES -> copy(notesColor=color)
+    }
+    fun rawHeadingColor(section:HeadingSection?):Int? = when(headingColorMode) {
+        HeadingColorMode.UNIFORM -> headingColor
+        HeadingColorMode.IMPORTANCE -> section?.suggested ?: headingColor
+        HeadingColorMode.INDIVIDUAL -> if(section==null) headingColor else sectionColor(section)
+    }
+    // Keep the six original fields; new fields are optional when reading old preferences.
+    fun encode()=listOf(paper.name,ink.name,handwriting,headingHandwriting,texture,dark,headingColorMode.name,
+        headingColor?.let(::colorHex) ?: "-",priorityColor?.let(::colorHex) ?: "-",
+        workColor?.let(::colorHex) ?: "-",personalColor?.let(::colorHex) ?: "-",notesColor?.let(::colorHex) ?: "-").joinToString("|")
     companion object {
         fun decode(raw:String?,dark:Boolean=false):Appearance {
             val p=raw?.split('|') ?: return Appearance(dark=dark)
-            if(p.size!=6)return Appearance(dark=dark)
-            return runCatching { Appearance(Paper.valueOf(p[0]),Ink.valueOf(p[1]),p[2].toBooleanStrict(),p[3].toBooleanStrict(),p[4].toBooleanStrict(),p[5].toBooleanStrict()) }.getOrElse { Appearance(dark=dark) }
+            if(p.size<6)return Appearance(dark=dark)
+            val original=runCatching { Appearance(Paper.valueOf(p[0]),Ink.valueOf(p[1]),p[2].toBooleanStrict(),p[3].toBooleanStrict(),p[4].toBooleanStrict(),p[5].toBooleanStrict()) }.getOrElse { return Appearance(dark=dark) }
+            val mode=HeadingColorMode.entries.firstOrNull{it.name==p.getOrNull(6)} ?: HeadingColorMode.UNIFORM
+            fun color(index:Int)=p.getOrNull(index)?.let(::parseHeadingHex)
+            return original.copy(headingColorMode=mode,headingColor=color(7),priorityColor=color(8),
+                workColor=color(9),personalColor=color(10),notesColor=color(11))
         }
         fun read(store:DiaryStore)=decode(store.preference("appearance.v1"),store.preference("theme")=="DARK")
     }
+}
+internal fun headingContrast(color:Color,background:Color):Float {
+    val a=color.luminance();val b=background.luminance()
+    return (maxOf(a,b)+.05f)/(minOf(a,b)+.05f)
+}
+internal fun readableHeadingColor(preferred:Color,background:Color):Color {
+    if(headingContrast(preferred,background)>=4.5f)return preferred
+    val target=if(headingContrast(Color.Black,background)>=headingContrast(Color.White,background))Color.Black else Color.White
+    var lo=0f;var hi=1f
+    repeat(14){val mid=(lo+hi)/2f;if(headingContrast(lerp(preferred,target,mid),background)>=4.5f)hi=mid else lo=mid}
+    return lerp(preferred,target,hi)
+}
+internal fun paperHeadingColor(a:Appearance,section:HeadingSection?):Color {
+    val background=Color(if(a.dark)a.paper.dark else a.paper.light)
+    val raw=a.rawHeadingColor(section)?.let{Color(it)} ?: Color(if(a.dark)Ink.DEFAULT.dark else Ink.DEFAULT.light)
+    return readableHeadingColor(raw,background)
 }
 internal data class PaperGrid(val pitch:Int,val inset:Int,val row:Int)
 internal val LocalAppearance=staticCompositionLocalOf { Appearance() }
@@ -187,7 +245,10 @@ internal fun annotated(value:String,highlight:Color=Color(0xFFDBC36A)):Annotated
     val style=bodyStyle(heading,small).copy(lineHeight=with(den){g.row.toFloat().toSp()},
         lineHeightStyle=LineHeightStyle(LineHeightStyle.Alignment.Proportional,LineHeightStyle.Trim.Both))
     val text=remember(value,rich){if(rich)annotated(value)else AnnotatedString(value)}
-    Text(text,modifier.paperAligned(),style=style)
+    val appearance=LocalAppearance.current
+    val section=if(heading)HeadingSection.entries.firstOrNull{it.label==value}else null
+    val color=if(heading)remember(appearance,section){paperHeadingColor(appearance,section)}else style.color
+    Text(text,modifier.paperAligned(),style=style,color=color)
 }
 @Composable internal fun AppearancePreview(a:Appearance) {
     CompositionLocalProvider(LocalAppearance provides a) {
@@ -202,19 +263,77 @@ internal fun annotated(value:String,highlight:Color=Color(0xFFDBC36A)):Annotated
         }
     }
 }
+@Composable private fun HeadingPreview(a:Appearance) {
+    CompositionLocalProvider(LocalAppearance provides a) {
+        val grid=paperGrid()
+        CompositionLocalProvider(LocalGrid provides grid) {
+            val scroll=rememberScrollState()
+            Column(Modifier.fillMaxWidth().height(170.dp).clip(RoundedCornerShape(8.dp)).sheet(scroll)
+                .verticalScroll(scroll).padding(horizontal=28.dp)) {
+                HeadingSection.entries.forEach { PaperText(it.label,heading=true) }
+                PaperText("Обычный текст")
+            }
+        }
+    }
+}
+@Composable private fun HeadingColorPicker(a:Appearance,selected:Int?,onSelect:(Int?)->Unit) {
+    var hex by remember(selected) { mutableStateOf(selected?.let(::colorHex) ?: "332B28") }
+    val parsed=parseHeadingHex(hex)
+    val background=Color(if(a.dark)a.paper.dark else a.paper.light)
+    headingPalette.chunked(2).forEach { entries ->
+        Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(4.dp)) {
+            entries.forEach { (name,color) ->
+                Row(Modifier.weight(1f).clickable{onSelect(color)},verticalAlignment=androidx.compose.ui.Alignment.CenterVertically) {
+                    RadioButton(selected==color,{onSelect(color)})
+                    Box(Modifier.size(17.dp).clip(RoundedCornerShape(4.dp)).background(
+                        readableHeadingColor(color?.let{Color(it)} ?: Color(if(a.dark)Ink.DEFAULT.dark else Ink.DEFAULT.light),background)))
+                    Text(name,Modifier.padding(start=5.dp),fontSize=12.sp)
+                }
+            }
+        }
+    }
+    OutlinedTextField(hex,{value->if(value.length<=7)hex=value},label={Text("Свой цвет · HEX")},singleLine=true,
+        isError=parsed==null,modifier=Modifier.fillMaxWidth())
+    OutlinedButton(onClick={parsed?.let{onSelect(it)}},enabled=parsed!=null,modifier=Modifier.fillMaxWidth()){Text("Применить цвет")}
+}
 @Composable internal fun SettingsDialog(a:Appearance,onChange:(Appearance)->Unit,height:Dp,onUpdates:()->Unit,
     onDevices:()->Unit,onClose:()->Unit,version:String) {
     var section by remember { mutableStateOf("") }
-    val options=listOf("Бумага и блокнот","Шрифты записей","Шрифты заголовков","Цвет чернил","Тема приложения","Устройства","Обновления")
-    AlertDialog(onDismissRequest={if(section.isEmpty())onClose()else section=""},title={Text(section.ifEmpty{"Настройки"})},
-        text={Column(Modifier.fillMaxWidth().heightIn(max=height).verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(8.dp)){
+    var colorTarget by remember { mutableStateOf<String?>(null) }
+    fun back() { if(colorTarget!=null)colorTarget=null else if(section.isEmpty())onClose()else section="" }
+    val target=colorTarget
+    val targetSection=HeadingSection.entries.firstOrNull{it.name==target}
+    val options=listOf("Бумага и блокнот","Шрифты записей","Шрифты заголовков","Цвет чернил","Цвет заголовков","Тема приложения","Устройства","Обновления")
+    AlertDialog(onDismissRequest=::back,title={Text(if(target!=null)targetSection?.label ?: "Общий цвет" else section.ifEmpty{"Настройки"})},
+        text={val menuScroll=key(section,target){rememberScrollState()};Column(Modifier.fillMaxWidth().heightIn(max=height).verticalScroll(menuScroll),verticalArrangement=Arrangement.spacedBy(8.dp)){
             when(section) {
                 ""->{options.forEach{label->OutlinedButton(onClick={when(label){"Обновления"->{onClose();onUpdates()};"Устройства"->{onClose();onDevices()};else->section=label}},modifier=Modifier.fillMaxWidth()){Text(label)}};Text("Windows · "+version)}
                 "Бумага и блокнот"->{Paper.entries.forEach{paper->Row(Modifier.fillMaxWidth().clickable{onChange(a.copy(paper=paper))}){RadioButton(a.paper==paper,{onChange(a.copy(paper=paper))});Text(paper.label,Modifier.padding(top=12.dp))}};Row{Checkbox(a.texture,{onChange(a.copy(texture=it))});Text("Текстура бумаги",Modifier.padding(top=12.dp))};AppearancePreview(a)}
                 "Шрифты записей","Шрифты заголовков"->{val heading=section=="Шрифты заголовков";val hand=if(heading)a.headingHandwriting else a.handwriting
                     listOf(false,true).forEach{h->Row(Modifier.fillMaxWidth().clickable{onChange(if(heading)a.copy(headingHandwriting=h)else a.copy(handwriting=h))}){RadioButton(hand==h,{onChange(if(heading)a.copy(headingHandwriting=h)else a.copy(handwriting=h))});Text(if(h)"Рукописный"else"Печатный",Modifier.padding(top=12.dp),fontFamily=if(h)Handwriting else FontFamily.Default,fontSize=20.sp,fontWeight=if(heading)FontWeight.Bold else FontWeight.Normal)}};AppearancePreview(a)}
                 "Цвет чернил"->{Ink.entries.forEach{ink->Row{RadioButton(a.ink==ink,{onChange(a.copy(ink=ink))});Text(ink.label,Modifier.padding(top=12.dp),color=Color(if(a.dark)ink.dark else ink.light))}};AppearancePreview(a)}
+                "Цвет заголовков"->{
+                    if(target!=null) {
+                        val selected=if(targetSection==null)a.headingColor else a.sectionColor(targetSection)
+                        HeadingColorPicker(a,selected){color->onChange(if(targetSection==null)a.copy(headingColor=color)else a.withSectionColor(targetSection,color))}
+                    } else {
+                        HeadingColorMode.entries.forEach { mode ->
+                            Row(Modifier.fillMaxWidth().clickable{onChange(a.copy(headingColorMode=mode))},verticalAlignment=androidx.compose.ui.Alignment.CenterVertically) {
+                                RadioButton(a.headingColorMode==mode,{onChange(a.copy(headingColorMode=mode))});Text(mode.label)
+                            }
+                        }
+                        when(a.headingColorMode) {
+                            HeadingColorMode.UNIFORM -> OutlinedButton(onClick={colorTarget="UNIFORM"},modifier=Modifier.fillMaxWidth()){Text("Общий цвет: "+headingColorLabel(a.headingColor))}
+                            HeadingColorMode.INDIVIDUAL -> HeadingSection.entries.forEach { item ->
+                                OutlinedButton(onClick={colorTarget=item.name},modifier=Modifier.fillMaxWidth()){Text(item.label+": "+headingColorLabel(a.sectionColor(item)))}
+                            }
+                            HeadingColorMode.IMPORTANCE -> Text("Красный — приоритеты, синий — работа, зелёный — личные, фиолетовый — заметки.",fontSize=12.sp)
+                        }
+                    }
+                    Text("Предпросмотр",fontWeight=FontWeight.Bold)
+                    HeadingPreview(a)
+                }
                 "Тема приложения"->{listOf(false,true).forEach{dark->Row{RadioButton(a.dark==dark,{onChange(a.copy(dark=dark))});Text(if(dark)"Тёмная"else"Светлая",Modifier.padding(top=12.dp))}};AppearancePreview(a)}
             }
-        }},confirmButton={TextButton(onClick={if(section.isEmpty())onClose()else section=""}){Text(if(section.isEmpty())"Закрыть"else"Назад")}})
+        }},confirmButton={TextButton(onClick=::back){Text(if(target!=null)"Готово"else if(section.isEmpty())"Закрыть"else"Назад")}})
 }
