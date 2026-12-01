@@ -52,7 +52,7 @@ internal fun UpdateControls(blocked: Boolean, onExit: () -> Unit) {
     OutlinedButton(onClick = { settings = true }, modifier = Modifier.fillMaxWidth(),
         enabled = !downloading && !installing) { Text("Настройки обновлений") }
 
-    if (settings && !blocked) AlertDialog(
+    if (settings && !blocked && updateError == null) AlertDialog(
         onDismissRequest = { settings = false },
         title = { Text("Обновления") },
         text = { Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -69,7 +69,7 @@ internal fun UpdateControls(blocked: Boolean, onExit: () -> Unit) {
     )
 
     val candidate = offer
-    if (showOffer && candidate != null && !blocked) {
+    if (showOffer && candidate != null && !blocked && updateError == null) {
         val busy = downloading || installing
         fun closeOffer() {
             if (busy) return

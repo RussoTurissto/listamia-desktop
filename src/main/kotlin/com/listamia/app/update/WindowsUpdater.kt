@@ -229,24 +229,24 @@ internal class WindowsUpdater {
     companion object {
         internal fun hex(bytes: ByteArray) = bytes.joinToString("") { "%02x".format(it.toInt() and 255) }
         private val verification = """
-            $ErrorActionPreference = 'Stop'
+            ${'$'}ErrorActionPreference = 'Stop'
             function Assert-Update {
-                $file = $env:LISTAMIA_UPDATE_FILE
-                if ((Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash -ne $env:LISTAMIA_UPDATE_HASH) { throw 'Hash mismatch' }
-                $sig = Get-AuthenticodeSignature -LiteralPath $file
-                if ($sig.Status -ne 'Valid' -or -not $sig.SignerCertificate -or -not $sig.TimeStamperCertificate) { throw 'Untrusted signature or missing timestamp' }
-                $sha = [Security.Cryptography.SHA256]::Create()
-                try { $actual = [BitConverter]::ToString($sha.ComputeHash($sig.SignerCertificate.RawData)).Replace('-','') } finally { $sha.Dispose() }
-                if ($actual -ne $env:LISTAMIA_UPDATE_CERT) { throw 'Publisher mismatch' }
+                ${'$'}file = ${'$'}env:LISTAMIA_UPDATE_FILE
+                if ((Get-FileHash -LiteralPath ${'$'}file -Algorithm SHA256).Hash -ne ${'$'}env:LISTAMIA_UPDATE_HASH) { throw 'Hash mismatch' }
+                ${'$'}sig = Get-AuthenticodeSignature -LiteralPath ${'$'}file
+                if (${'$'}sig.Status -ne 'Valid' -or -not ${'$'}sig.SignerCertificate -or -not ${'$'}sig.TimeStamperCertificate) { throw 'Untrusted signature or missing timestamp' }
+                ${'$'}sha = [Security.Cryptography.SHA256]::Create()
+                try { ${'$'}actual = [BitConverter]::ToString(${'$'}sha.ComputeHash(${'$'}sig.SignerCertificate.RawData)).Replace('-','') } finally { ${'$'}sha.Dispose() }
+                if (${'$'}actual -ne ${'$'}env:LISTAMIA_UPDATE_CERT) { throw 'Publisher mismatch' }
             }
         """.trimIndent()
         private val VERIFY_SCRIPT = verification + "\ntry { Assert-Update; exit 0 } catch { exit 1 }"
         private val INSTALL_SCRIPT = verification + "\n" + """
             try {
-                $parent = Get-Process -Id ([int]$env:LISTAMIA_UPDATE_PID) -ErrorAction SilentlyContinue
-                if ($parent) { Wait-Process -InputObject $parent -Timeout 45 -ErrorAction Stop }
+                ${'$'}parent = Get-Process -Id ([int]${'$'}env:LISTAMIA_UPDATE_PID) -ErrorAction SilentlyContinue
+                if (${'$'}parent) { Wait-Process -InputObject ${'$'}parent -Timeout 45 -ErrorAction Stop }
                 Assert-Update
-                Start-Process -FilePath $env:LISTAMIA_UPDATE_FILE -ErrorAction Stop
+                Start-Process -FilePath ${'$'}env:LISTAMIA_UPDATE_FILE -ErrorAction Stop
             } catch {
                 Add-Type -AssemblyName System.Windows.Forms
                 [void][System.Windows.Forms.MessageBox]::Show('Listamia: update could not be verified or started. Reopen the diary and try again.','Listamia')
