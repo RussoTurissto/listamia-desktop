@@ -304,7 +304,7 @@ private fun WindowScope.Diary(store: DiaryStore, windowState: WindowState, onExi
             onClose = { creating = false; editor = null },onSaved = { attempt{refresh()}; creating=false; editor=null })
         if(editingNote) NoteEditorDialog(store,selected,note,dialogHeight,
             onClose = { attempt{refresh()}; editingNote=false },
-            onDay = { day -> select(day) })
+            onDay = { day -> select(day); attempt{refresh()} })
         if(reminderMessages.isNotEmpty()&&!creating&&editor==null&&!editingNote&&!settingsOpen&&!devicesOpen&&deleting==null&&error==null) {
             AlertDialog(onDismissRequest={reminderMessages=emptyList()},title={Text("Напоминания")},
                 text={Column(Modifier.heightIn(max=dialogHeight).verticalScroll(rememberScrollState())){reminderMessages.forEach{Text(it)}}},

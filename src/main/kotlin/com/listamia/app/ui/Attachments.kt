@@ -8,6 +8,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.*
 import com.listamia.app.data.*
+import com.listamia.app.media.Devices
 import java.awt.FileDialog
 import java.awt.Frame
 import java.awt.Desktop
@@ -45,6 +46,9 @@ internal fun safeSuffix(name:String):String {
     var confirmRemove by remember{mutableStateOf<String?>(null)}
     var renameId by remember{mutableStateOf<String?>(null)};var renameText by remember{mutableStateOf("")}
     var preview by remember{mutableStateOf<Pair<Path,String>?>(null)}
+    var record by remember{mutableStateOf(false)}
+    var camera by remember{mutableStateOf(false)}
+    val devices=remember{runCatching{Devices.read(store)}.getOrDefault(Devices())}
     fun add(paths:List<Path>){
         if(state.busy||paths.isEmpty())return
         state.busy=true;state.error=null
@@ -75,8 +79,10 @@ internal fun safeSuffix(name:String):String {
         }
     }
     val visible=state.existing.filterNot{it.id in state.removed}.map{it.id to (state.renamed[it.id]?:it.name)}+state.pending.map{it.id to it.name}
-    if(preview==null&&renameId==null&&confirmRemove==null)AlertDialog(onDismissRequest={if(!state.busy)onClose()},title={Text("Вложения")},text={Column(Modifier.heightIn(max=height).verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(6.dp)){
+    if(preview==null&&renameId==null&&confirmRemove==null&&!record&&!camera)AlertDialog(onDismissRequest={if(!state.busy)onClose()},title={Text("Вложения")},text={Column(Modifier.heightIn(max=height).verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(6.dp)){
         OutlinedButton(onClick={runCatching{chooseLocalFiles()}.onSuccess{add(it)}.onFailure{state.error=it.message}},modifier=Modifier.fillMaxWidth(),enabled=!state.busy){Text("Добавить файлы")}
+        OutlinedButton(onClick={record=true},modifier=Modifier.fillMaxWidth(),enabled=!state.busy){Text("Записать голос")}
+        OutlinedButton(onClick={camera=true},modifier=Modifier.fillMaxWidth(),enabled=!state.busy){Text("Снимок с камеры")}
         Text("Локальные копии · до 50 МБ на файл",style=MaterialTheme.typography.bodySmall)
         if(visible.isEmpty())Text("Пока нет вложений")
         visible.forEach{(id,name)->key(id){Row(verticalAlignment=Alignment.CenterVertically){Text(name,Modifier.weight(1f).clickable{open(id,name)});TextButton(onClick={renameId=id;renameText=name},enabled=!state.busy){Text("Имя")};TextButton(onClick={confirmRemove=id},enabled=!state.busy){Text("×")}}}}
@@ -91,7 +97,9 @@ internal fun safeSuffix(name:String):String {
     renameId?.let{id->AlertDialog(onDismissRequest={renameId=null},title={Text("Переименовать вложение")},text={OutlinedTextField(renameText,{renameText=it.take(255)},singleLine=true)},confirmButton={Button(enabled=AttachmentChanges.validName(renameText),onClick={
         if(state.pending.any{it.id==id})state.pending=state.pending.map{if(it.id==id)it.copy(name=renameText)else it}else state.renamed=state.renamed+(id to renameText);renameId=null
     }){Text("Сохранить")}},dismissButton={TextButton(onClick={renameId=null}){Text("Отмена")}})}
-    preview?.let{(file,name)->AlertDialog(onDismissRequest={preview=null},title={Text(name)},text={Text("Открыть локальную копию в системном приложении?")},confirmButton={Button(enabled=safeSuffix(name)!=".bin",onClick={
-        runCatching{require(Desktop.isDesktopSupported());Desktop.getDesktop().open(file.toFile())}.onFailure{state.error=it.message};preview=null
-    }){Text("Открыть")}},dismissButton={TextButton(onClick={preview=null}){Text("Назад")}})}
+    if(record)RecordDialog(devices,state.directory,false,{record=false}){file->record=false;add(listOf(file))}
+    if(camera)CameraDialog(devices,state.directory,false,{camera=false}){file->camera=false;add(listOf(file))}
+    preview?.let{(file,name)->MediaPreview(file,name,devices,height,{preview=null}){
+        runCatching{require(Desktop.isDesktopSupported());Desktop.getDesktop().open(file.toFile())}.onFailure{state.error=it.message}
+    }}
 }
