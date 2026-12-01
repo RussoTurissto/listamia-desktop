@@ -7,7 +7,7 @@ import kotlin.test.*
 
 class UpdatePolicyTest {
     private val hash = "ab".repeat(32)
-    private fun release(tag: String = "v0.1.0", code: String = "0.1.4",
+    private fun release(tag: String = "v0.1.0", code: String = "0.1.5",
                         draft: Boolean = false, prerelease: Boolean = false,
                         digest: String = "sha256:" + hash,
                         size: Long = 80_000_000,
@@ -22,7 +22,7 @@ class UpdatePolicyTest {
     @Test fun stableIsNewerThanSameVersionRc() {
         val found = assertNotNull(ReleasePolicy.parse(release()))
         assertEquals("0.1.0",found.version)
-        assertEquals("0.1.4",found.installer)
+        assertEquals("0.1.5",found.installer)
         assertEquals(hash,found.sha256)
         assertEquals("New release",found.notes)
         assertNull(ReleasePolicy.parse(release(),current="0.1.0"))
@@ -34,6 +34,7 @@ class UpdatePolicyTest {
         assertNull(ReleasePolicy.parse(release(tag="v0.0.9")))
     }
     @Test fun rejectsInstallerVersionRollback() {
+        assertFails { ReleasePolicy.parse(release(code="0.1.4")) }
         assertFails { ReleasePolicy.parse(release(code="0.1.3")) }
         assertFails { ReleasePolicy.parse(release(code="0.1.2")) }
         assertFails { ReleasePolicy.parse(release(code="0.256.4")) }

@@ -7,13 +7,14 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.Dp
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 @Composable
-internal fun UpdateControls(blocked: Boolean, onExit: () -> Unit) {
+internal fun UpdateControls(blocked: Boolean, onExit: () -> Unit, dialogHeight: Dp, content: @Composable (() -> Unit, Boolean) -> Unit) {
     val updater = remember { WindowsUpdater() }
     val scope = rememberCoroutineScope()
     var checking by remember { mutableStateOf(false) }
@@ -49,13 +50,12 @@ internal fun UpdateControls(blocked: Boolean, onExit: () -> Unit) {
     }
 
     LaunchedEffect(Unit) { check(false) }
-    OutlinedButton(onClick = { settings = true }, modifier = Modifier.fillMaxWidth(),
-        enabled = !downloading && !installing) { Text("Настройки обновлений") }
+    content({ settings = true }, !downloading && !installing)
 
     if (settings && !blocked && updateError == null) AlertDialog(
         onDismissRequest = { settings = false },
         title = { Text("Обновления") },
-        text = { Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        text = { Column(Modifier.heightIn(max=dialogHeight).verticalScroll(rememberScrollState()),verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text("Версия " + UpdateVersion.DISPLAY)
             Text("Проверка стабильных релизов при каждом запуске.")
             Text(status)
@@ -81,13 +81,11 @@ internal fun UpdateControls(blocked: Boolean, onExit: () -> Unit) {
         AlertDialog(
             onDismissRequest = { closeOffer() },
             title = { Text(if (ready == null) "Доступно обновление" else "Обновление проверено") },
-            text = { Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            text = { Column(Modifier.heightIn(max=dialogHeight).verticalScroll(rememberScrollState()),verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text("Установлена: " + UpdateVersion.DISPLAY)
                 Text("Доступна: " + candidate.version)
                 if (candidate.notes.isNotBlank()) {
-                    Column(Modifier.fillMaxWidth().heightIn(max = 180.dp).verticalScroll(rememberScrollState())) {
-                        Text(candidate.notes)
-                    }
+                    Text(candidate.notes)
                 }
                 if (downloading) {
                     LinearProgressIndicator(progress = { progress }, modifier = Modifier.fillMaxWidth())
@@ -132,7 +130,7 @@ internal fun UpdateControls(blocked: Boolean, onExit: () -> Unit) {
 
     updateError?.let { message ->
         if (!blocked) AlertDialog(onDismissRequest = { updateError = null },
-            title = { Text("Обновление не выполнено") }, text = { Text(message) },
+            title = { Text("Обновление не выполнено") }, text = { Column(Modifier.heightIn(max=dialogHeight).verticalScroll(rememberScrollState())) { Text(message) } },
             confirmButton = { TextButton(onClick = { updateError = null }) { Text("Закрыть") } })
     }
 }

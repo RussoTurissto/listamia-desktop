@@ -30,7 +30,7 @@ compose.desktop {
             targetFormats(TargetFormat.Exe, TargetFormat.Msi)
             packageName = "Listamia"
             // Windows installer version must increase even between candidates.
-            packageVersion = "0.1.3"
+            packageVersion = "0.1.4"
             description = "Listamia personal diary"
             vendor = "Listamia"
             modules("java.sql", "java.logging", "java.naming", "jdk.unsupported")

@@ -40,6 +40,30 @@ jobs:
           try {
             Start-Sleep -Seconds 8
             if ($process.HasExited) { throw "Launcher exited unexpectedly: $($process.ExitCode)" }
+            Add-Type @'
+          using System;
+          using System.Runtime.InteropServices;
+          public static class ListamiaResize {
+              [DllImport("user32.dll")] public static extern bool SetWindowPos(IntPtr hwnd,IntPtr after,int x,int y,int cx,int cy,uint flags);
+              [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr hwnd,int cmd);
+          }
+          '@
+            $process.Refresh()
+            $hwnd = $process.MainWindowHandle
+            if ($hwnd -eq [IntPtr]::Zero) { throw 'No main window for resize smoke test' }
+            foreach ($size in @(@(480,360),@(700,500),@(820,600),@(1100,780),@(1440,900),@(700,500))) {
+              if (-not [ListamiaResize]::SetWindowPos($hwnd,[IntPtr]::Zero,20,20,$size[0],$size[1],0x0014)) { throw 'Resize failed' }
+              Start-Sleep -Milliseconds 400
+              $process.Refresh()
+              if ($process.HasExited) { throw 'Launcher crashed during resize' }
+              Write-Host "Resize smoke: $($size[0]) x $($size[1])"
+            }
+            [void][ListamiaResize]::ShowWindow($hwnd,3)
+            Start-Sleep -Milliseconds 500
+            [void][ListamiaResize]::ShowWindow($hwnd,9)
+            Start-Sleep -Milliseconds 500
+            $process.Refresh()
+            if ($process.HasExited) { throw 'Launcher crashed during maximize/restore' }
           } finally {
             if (-not $process.HasExited) {
               $process.Kill($true)
@@ -78,7 +102,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
         with:
-          name: listamia-windows-0.1.0-rc3-signed
+          name: listamia-windows-0.1.0-rc4-signed
           path: dist/
           if-no-files-found: error
           retention-days: 30
