@@ -117,7 +117,7 @@ private fun launchDiary(instance: DesktopInstance, smoke: Boolean) = application
         onDispose { installed?.close() }
     }
     LaunchedEffect(instance) { instance.listen(::restore) }
-    if (!smoke && store != null) RunningReminders(store) { messages ->
+    if (store != null) RunningReminders(store) { messages ->
         reminderMessages = (reminderMessages + messages).takeLast(20)
         tray?.notify(messages)
     }
@@ -210,7 +210,14 @@ private fun launchDiary(instance: DesktopInstance, smoke: Boolean) = application
                     check(tray != null) { "Windows tray icon could not be installed" }
                     closeWindow()
                     withTimeout(5000) { while (window.isShowing) delay(50) }
-                    tray?.notify(listOf("Проверка напоминания"))
+                    val now = LocalDateTime.now()
+                    val title = "Проверка напоминания из трея"
+                    val task = TaskEntity.create(now.toLocalDate(), title, TaskCategory.WORK,
+                        now = System.currentTimeMillis() - 120000).copy(reminderMinute = now.hour * 60 + now.minute)
+                    store.save(task)
+                    withTimeout(40000) { snapshotFlow { reminderMessages }.first { title in it } }
+                    check(!window.isShowing) { "Reminder unexpectedly showed the hidden window" }
+                    log += "Scheduled reminder: stored task processed with window hidden"
                     val children = List(2) { ProcessBuilder(exe, "--ci-resize-smoke").start() }
                     try {
                         withTimeout(15000) {

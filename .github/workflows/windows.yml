@@ -89,7 +89,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
         with:
-          name: listamia-windows-0.1.0-rc5-signed
+          name: listamia-windows-0.2.0-signed
           path: dist/
           if-no-files-found: error
           retention-days: 30
@@ -99,3 +99,30 @@ jobs:
           name: windows-test-results
           path: build/reports/tests/
           if-no-files-found: ignore
+
+  publish:
+    needs: windows
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && github.event.head_commit.message == 'Release Windows 0.2.0 Stable'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: listamia-windows-0.2.0-signed
+          path: dist
+      - name: Publish verified Windows installer
+        working-directory: dist
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          sha256sum --check SHA256SUMS.txt
+          digest=$(sha256sum Listamia.exe | cut -d' ' -f1)
+          printf '%s\n' 'Листамия 0.2.0 для Windows. Закрытие окна скрывает приложение в трей. Повторный запуск возвращает окно. Добавлены системные напоминания, оформление ежедневника и вложения.' '' '<!-- Listamia-Windows-InstallerVersion: 0.2.0 -->' > notes.txt
+          gh release create v0.2.0 Listamia.exe SHA256SUMS.txt Listamia.cer --draft --target "$GITHUB_SHA" --title 'Листамия 0.2.0 для Windows' --notes-file notes.txt
+          id=$(gh release view v0.2.0 --json databaseId --jq .databaseId)
+          uploaded=$(gh api "repos/$GH_REPO/releases/$id/assets" --jq '.[] | select(.name=="Listamia.exe" and .state=="uploaded") | .digest')
+          test "$uploaded" = "sha256:$digest"
+          gh release edit v0.2.0 --draft=false --latest

@@ -19,32 +19,41 @@ class UpdatePolicyTest {
            "digest":"$digest","browser_download_url":"$url"}]}
         """.trimIndent()
 
+    private fun fromRc5(body: String, current: String = "0.1.0-rc5") =
+        ReleasePolicy.parse(body, current, "0.1.5")
+
+    @Test fun stable020IsOfferedToRc5Only() {
+        val metadata = release(tag = "v0.2.0", code = "0.2.0")
+        assertEquals("0.2.0", assertNotNull(fromRc5(metadata)).version)
+        assertNull(ReleasePolicy.parse(metadata))
+    }
+
     @Test fun stableIsNewerThanSameVersionRc() {
-        val found = assertNotNull(ReleasePolicy.parse(release()))
+        val found = assertNotNull(fromRc5(release()))
         assertEquals("0.1.0",found.version)
         assertEquals("0.1.6",found.installer)
         assertEquals(hash,found.sha256)
         assertEquals("New release",found.notes)
-        assertNull(ReleasePolicy.parse(release(),current="0.1.0"))
+        assertNull(fromRc5(release(),current="0.1.0"))
     }
     @Test fun ignoresDraftsAndPrereleasesAndDowngrades() {
-        assertNull(ReleasePolicy.parse(release(draft=true)))
-        assertNull(ReleasePolicy.parse(release(prerelease=true)))
-        assertNull(ReleasePolicy.parse(release(tag="v0.1.0-rc4")))
-        assertNull(ReleasePolicy.parse(release(tag="v0.0.9")))
+        assertNull(fromRc5(release(draft=true)))
+        assertNull(fromRc5(release(prerelease=true)))
+        assertNull(fromRc5(release(tag="v0.1.0-rc4")))
+        assertNull(fromRc5(release(tag="v0.0.9")))
     }
     @Test fun rejectsInstallerVersionRollback() {
-        assertFails { ReleasePolicy.parse(release(code="0.1.5")) }
-        assertFails { ReleasePolicy.parse(release(code="0.1.4")) }
-        assertFails { ReleasePolicy.parse(release(code="0.1.3")) }
-        assertFails { ReleasePolicy.parse(release(code="0.1.2")) }
-        assertFails { ReleasePolicy.parse(release(code="0.256.4")) }
+        assertFails { fromRc5(release(code="0.1.5")) }
+        assertFails { fromRc5(release(code="0.1.4")) }
+        assertFails { fromRc5(release(code="0.1.3")) }
+        assertFails { fromRc5(release(code="0.1.2")) }
+        assertFails { fromRc5(release(code="0.256.4")) }
     }
     @Test fun rejectsMissingDigestAndWrongHostAndOversize() {
-        assertFails { ReleasePolicy.parse(release(digest="null")) }
-        assertFails { ReleasePolicy.parse(release(url="https://example.com/Listamia.exe")) }
-        assertFails { ReleasePolicy.parse(release(size=ReleasePolicy.MAX_BYTES + 1)) }
-        assertFails { ReleasePolicy.parse(release().replace("Listamia.exe","Wrong.exe")) }
+        assertFails { fromRc5(release(digest="null")) }
+        assertFails { fromRc5(release(url="https://example.com/Listamia.exe")) }
+        assertFails { fromRc5(release(size=ReleasePolicy.MAX_BYTES + 1)) }
+        assertFails { fromRc5(release().replace("Listamia.exe","Wrong.exe")) }
     }
     @Test fun redirectPolicyAndNumericComparison() {
         assertTrue(ReleasePolicy.allowed(URI.create("https://release-assets.githubusercontent.com/file"),false))

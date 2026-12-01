@@ -5,7 +5,7 @@ plugins {
     id("org.jetbrains.kotlin.plugin.compose") version "2.1.20"
     id("org.jetbrains.compose") version "1.8.2"
 }
-version = "0.1.0"
+version = "0.2.0"
 kotlin { jvmToolchain(17) }
 dependencies {
     implementation(compose.desktop.currentOs)
@@ -30,7 +30,7 @@ compose.desktop {
             targetFormats(TargetFormat.Exe, TargetFormat.Msi)
             packageName = "Listamia"
             // Windows installer version must increase even between candidates.
-            packageVersion = "0.1.5"
+            packageVersion = "0.2.0"
             description = "Listamia personal diary"
             vendor = "Listamia"
             modules("java.sql", "java.logging", "java.naming", "jdk.unsupported", "jdk.localedata")
