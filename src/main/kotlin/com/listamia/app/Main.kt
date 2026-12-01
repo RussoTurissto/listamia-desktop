@@ -42,6 +42,7 @@ import kotlinx.coroutines.flow.first
 import java.nio.file.Files
 import java.nio.file.Path
 import java.awt.Frame
+import javax.swing.SwingUtilities
 import java.time.LocalDate
 import java.time.LocalDateTime
 import java.time.YearMonth
@@ -84,11 +85,30 @@ fun main(args: Array<String>) = application {
                 val log = mutableListOf<String>()
                 try {
                     check(store != null) { "Smoke database could not open" }
-                    state.placement = WindowPlacement.Floating
-                    val sizes = listOf(520 to 420, 690 to 500, 900 to 600, 1200 to 780, 690 to 500)
-                    val modes = listOf(WindowMode.COMPACT,WindowMode.COMPACT,WindowMode.MEDIUM,WindowMode.EXPANDED,WindowMode.COMPACT)
+                    // Await the first layout and native peer before requesting a resize.
+                    withTimeout(12000) {
+                        snapshotFlow { observed }.first { it != null }
+                        while(!window.isDisplayable || !window.isShowing) delay(50)
+                    }
+                    delay(800)
+                    val work = WindowGeometry.screens().firstOrNull()
+                    val wideWidth = if ((work?.width ?: 1024) >= 1250) 1200 else 980
+                    val wideHeight = minOf(700,work?.height ?: 700)
+                    val wideMode = if(wideWidth >= 1200) WindowMode.EXPANDED else WindowMode.MEDIUM
+                    log += "Work area: $work; initial native bounds: " + window.bounds
+                    if(wideMode != WindowMode.EXPANDED) log += "Expanded native layout requires a wider monitor; covered by layout unit tests"
+                    val sizes = listOf(520 to 420,690 to 500,900 to 600,wideWidth to wideHeight,690 to 500)
+                    val modes = listOf(WindowMode.COMPACT,WindowMode.COMPACT,WindowMode.MEDIUM,wideMode,WindowMode.COMPACT)
                     sizes.forEachIndexed { index, (width,height) ->
-                        state.size = DpSize(width.dp,height.dp)
+                        log += "Requesting native bounds " + width + "x" + height
+                        Files.write(report,log)
+                        // Native resize is equivalent to moving the frame border, and
+                        // avoids a startup race with Compose WindowState synchronization.
+                        SwingUtilities.invokeLater {
+                            window.extendedState = Frame.NORMAL
+                            window.setSize(width,height)
+                            window.validate()
+                        }
                         val actual = withTimeout(8000) {
                             snapshotFlow { observed }.first { value ->
                                 value != null && value.mode == modes[index] &&
@@ -98,23 +118,25 @@ fun main(args: Array<String>) = application {
                             }!!
                         }
                         delay(250)
-                        check(window.isDisplayable && window.width>0 && window.height>0) { "Window not displayable" }
-                        log += "Resize smoke: requested ${width}x${height}; layout ${actual.width}x${actual.height}; ${actual.mode}"
+                        check(window.isDisplayable && kotlin.math.abs(window.width-width)<70 && kotlin.math.abs(window.height-height)<100) { "Native window bounds did not settle" }
+                        log += "Resize smoke: requested " + width + "x" + height + "; layout " + actual.width + "x" + actual.height + "; " + actual.mode
                         Files.write(report,log)
                     }
-                    state.placement = WindowPlacement.Maximized
+                    SwingUtilities.invokeLater { window.extendedState = Frame.MAXIMIZED_BOTH }
                     withTimeout(8000) {
                         while((window.extendedState and Frame.MAXIMIZED_BOTH) != Frame.MAXIMIZED_BOTH) delay(50)
                     }
-                    delay(300)
-                    state.placement = WindowPlacement.Floating
+                    delay(500)
+                    SwingUtilities.invokeLater { window.extendedState = Frame.NORMAL }
                     withTimeout(8000) {
                         while((window.extendedState and Frame.MAXIMIZED_BOTH) != 0) delay(50)
                     }
                     val restored = withTimeout(8000) {
-                        snapshotFlow { observed }.first { it?.mode == WindowMode.COMPACT && it.dock < 0.02f }!!
+                        snapshotFlow { observed }.first {
+                            it?.mode == WindowMode.COMPACT && it.dock < 0.02f && kotlin.math.abs(it.width-690f)<70f
+                        }!!
                     }
-                    log += "Maximize/restore: ${restored.mode}"
+                    log += "Maximize/restore: " + restored.mode
                     log += "PASS"
                 } catch(e: Exception) {
                     log += "FAIL: ${e.javaClass.simpleName}: ${e.message}"
