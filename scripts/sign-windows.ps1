@@ -74,7 +74,18 @@ function AssertSignature([string]$file) {
     Invoke-Bounded -program $signTool.FullName -arguments @('verify','/pa','/all','/v','/tw',$file) -seconds 90 -stage 'SignTool verification'
     Invoke-Bounded -program $pwsh -arguments @('-NoLogo','-NoProfile','-NonInteractive','-File',$verifyScript,$file) -seconds 90 -stage 'Windows Authenticode verification'
 }
+function AssertWritable([string]$file) {
+    $item = Get-Item -LiteralPath $file
+    if ($item.IsReadOnly) {
+        Write-Host '[sign] Clearing read-only attribute on generated executable'
+        $item.IsReadOnly = $false
+    }
+    # Exclusive read/write probe before signing; does not change contents.
+    $stream = [IO.File]::Open($item.FullName,[IO.FileMode]::Open,[IO.FileAccess]::ReadWrite,[IO.FileShare]::None)
+    try { Write-Host '[sign] Executable is writable and not locked' } finally { $stream.Dispose() }
+}
 function SignFile([string]$file) {
+    AssertWritable $file
     $unsigned = Join-Path $temp ("unsigned-" + [Guid]::NewGuid().ToString('N') + '.exe')
     Copy-Item -LiteralPath $file -Destination $unsigned
     $servers = @('http://timestamp.digicert.com','http://timestamp.acs.microsoft.com')
@@ -83,8 +94,9 @@ function SignFile([string]$file) {
         foreach ($server in $servers) {
             # Never keep a partially signed file after an unsuccessful attempt.
             Copy-Item -LiteralPath $unsigned -Destination $file -Force
+            AssertWritable $file
             try {
-                Invoke-Bounded -program $signTool.FullName -arguments @('sign','/s','My','/sha1',$thumb,'/fd','SHA256','/tr',$server,'/td','SHA256','/d','Listamia',$file) -seconds 100 -stage "Signing with timestamp server $server"
+                Invoke-Bounded -program $signTool.FullName -arguments @('sign','/debug','/s','My','/sha1',$thumb,'/fd','SHA256','/tr',$server,'/td','SHA256','/d','Listamia',$file) -seconds 100 -stage "Signing with timestamp server $server"
                 $signed = $true
                 break
             } catch {
@@ -114,6 +126,21 @@ try {
     if ($cert.Subject -ne 'CN=Listamia' -or $cert.Issuer -ne $cert.Subject) { throw 'Unexpected self-signed publisher identity' }
     if ($cert.NotBefore -gt (Get-Date) -or $cert.NotAfter -le (Get-Date)) { throw 'Certificate outside validity period' }
     $thumb = $cert.Thumbprint
+    Write-Host '[sign] Testing private key access'
+    $rsa = [System.Security.Cryptography.X509Certificates.RSACertificateExtensions]::GetRSAPrivateKey($cert)
+    $pub = [System.Security.Cryptography.X509Certificates.RSACertificateExtensions]::GetRSAPublicKey($cert)
+    try {
+        if (-not $rsa -or -not $pub) { throw 'RSA signing key unavailable' }
+        $challenge = [Text.Encoding]::UTF8.GetBytes('Listamia CI key access test')
+        $testSig = $rsa.SignData($challenge,[System.Security.Cryptography.HashAlgorithmName]::SHA256,[System.Security.Cryptography.RSASignaturePadding]::Pkcs1)
+        if (-not $pub.VerifyData($challenge,$testSig,[System.Security.Cryptography.HashAlgorithmName]::SHA256,[System.Security.Cryptography.RSASignaturePadding]::Pkcs1)) {
+            throw 'Private key signing test failed'
+        }
+        Write-Host '[sign] Private key access verified'
+    } finally {
+        if ($rsa) { $rsa.Dispose() }
+        if ($pub) { $pub.Dispose() }
+    }
     Export-Certificate -Cert $cert -FilePath $cer -Type CERT | Out-Null
     # Machine root store on the disposable hosted VM avoids the interactive
     # CurrentUser root-store trust confirmation dialog. Do not modify user PCs.

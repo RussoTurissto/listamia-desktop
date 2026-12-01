@@ -31,12 +31,22 @@ jobs:
         run: |
           $exe = Get-ChildItem build/compose/binaries/main/app -Recurse -Filter Listamia.exe | Select-Object -First 1
           if (-not $exe) { throw "Launcher not found" }
-          $process = Start-Process -FilePath $exe.FullName -PassThru
+          # Never execute the image that will be signed. Windows may retain
+          # executable mappings after termination, preventing signature writes.
+          $smokeDir = Join-Path $env:RUNNER_TEMP ("listamia-smoke-" + [Guid]::NewGuid().ToString('N'))
+          Copy-Item -LiteralPath $exe.Directory.FullName -Destination $smokeDir -Recurse
+          $smokeExe = Join-Path $smokeDir 'Listamia.exe'
+          $process = Start-Process -FilePath $smokeExe -WorkingDirectory $smokeDir -PassThru
           try {
             Start-Sleep -Seconds 8
             if ($process.HasExited) { throw "Launcher exited unexpectedly: $($process.ExitCode)" }
           } finally {
-            if (-not $process.HasExited) { Stop-Process -Id $process.Id -Force }
+            if (-not $process.HasExited) {
+              $process.Kill($true)
+              if (-not $process.WaitForExit(15000)) { throw "Smoke process did not terminate" }
+            }
+            $process.Dispose()
+            Remove-Item -LiteralPath $smokeDir -Recurse -Force -ErrorAction SilentlyContinue
           }
       - name: Prepare WiX 3
         shell: pwsh
