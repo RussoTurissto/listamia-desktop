@@ -367,10 +367,12 @@ private fun TaskRow(task: TaskEntity,onStatus:(TaskStatus)->Unit,onEdit:()->Unit
                 }
             }
         }
-        ContextMenuArea(items={listOf(ContextMenuItem("Редактировать",onEdit),ContextMenuItem("Удалить",onDelete))},state=remember { ContextMenuState() },modifier=Modifier.weight(1f)) {
-            Column(Modifier.fillMaxWidth().clickable(onClick=onEdit)) {
-                PaperText(task.title)
-                if(task.description.isNotBlank())PaperText(task.description,small=true,rich=true)
+        Box(Modifier.weight(1f)) {
+            ContextMenuArea(items={listOf(ContextMenuItem("Редактировать",onEdit),ContextMenuItem("Удалить",onDelete))}) {
+                Column(Modifier.fillMaxWidth().clickable(onClick=onEdit)) {
+                    PaperText(task.title)
+                    if(task.description.isNotBlank())PaperText(task.description,small=true,rich=true)
+                }
             }
         }
     }
