@@ -4,6 +4,15 @@ import androidx.compose.animation.*
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.*
+import androidx.compose.foundation.window.WindowDraggableArea
+import androidx.compose.ui.window.WindowScope
+import androidx.compose.ui.window.WindowState
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
+import com.listamia.app.ui.*
 import androidx.compose.foundation.gestures.Orientation
 import androidx.compose.foundation.gestures.draggable
 import androidx.compose.foundation.gestures.rememberDraggableState
@@ -72,13 +81,13 @@ fun main(args: Array<String>) = application {
         position = WindowPosition.Absolute(geometry.x.dp, geometry.y.dp),
         width = geometry.width.dp, height = geometry.height.dp
     )
-    Window(onCloseRequest = ::exitApplication, title = "Листамия — " + UpdateVersion.DISPLAY, state = state) {
+    Window(onCloseRequest = ::exitApplication, title = "Листамия", icon = painterResource("brand/listamia.png"), undecorated = true, state = state) {
         PersistWindowGeometry(window, store, geometry)
         if (store == null) {
             MaterialTheme { Surface(Modifier.fillMaxSize()) { Box(contentAlignment = Alignment.Center) {
                 Text("Не удалось открыть ежедневник.\n" + (opened.exceptionOrNull()?.message ?: "Ошибка базы данных"))
             } } }
-        } else Diary(store, onExit = ::exitApplication, windowHeight = state.size.height,
+        } else Diary(store, state, onExit = ::exitApplication, windowHeight = state.size.height,
             onResizeObserved = if(smoke) { value -> observed = value } else null)
         if(smoke && report != null) {
             LaunchedEffect(Unit) {
@@ -153,12 +162,16 @@ fun main(args: Array<String>) = application {
 private data class ResizeObservation(val width: Float,val height: Float,val mode: WindowMode,val dock: Float)
 
 @Composable
-private fun Diary(store: DiaryStore, onExit: () -> Unit, windowHeight: Dp, onResizeObserved: ((ResizeObservation)->Unit)? = null) {
+private fun WindowScope.Diary(store: DiaryStore, windowState: WindowState, onExit: () -> Unit, windowHeight: Dp, onResizeObserved: ((ResizeObservation)->Unit)? = null) {
     var selected by remember { mutableStateOf(LocalDate.now()) }
     var month by remember { mutableStateOf(YearMonth.from(selected)) }
     var rows by remember { mutableStateOf(emptyList<TaskEntity>()) }
     var note by remember { mutableStateOf("") }
-    var darkMode by remember { mutableStateOf(false) }
+    var appearance by remember { mutableStateOf(runCatching { Appearance.read(store) }.getOrDefault(Appearance())) }
+    val darkMode = appearance.dark
+    var settingsOpen by remember { mutableStateOf(false) }
+    var devicesOpen by remember { mutableStateOf(false) }
+    fun applyAppearance(a:Appearance) { store.setPreference("appearance.v1",a.encode()); appearance=a }
     var error by remember { mutableStateOf<String?>(null) }
     var editor by remember { mutableStateOf<TaskEntity?>(null) }
     var creating by remember { mutableStateOf(false) }
@@ -180,17 +193,21 @@ private fun Diary(store: DiaryStore, onExit: () -> Unit, windowHeight: Dp, onRes
     fun refresh() { rows = store.tasks(); note = store.note(selected.toEpochDay())?.content.orEmpty() }
     fun attempt(action: () -> Unit) { try { action() } catch(e: Exception) { error = e.message ?: "Не удалось выполнить действие" } }
     fun select(day: LocalDate) { selected = day; month = YearMonth.from(day) }
-    LaunchedEffect(Unit) { attempt { darkMode = store.preference("theme") == "DARK" } }
     LaunchedEffect(selected) { attempt { refresh() } }
     val tasks = remember(rows,selected) { Recurrence.tasksOn(rows,selected,LocalDateTime.now())
         .sortedWith(compareBy<TaskEntity> { it.status == TaskStatus.DONE }.thenBy { it.startMinute ?: 1440 }.thenBy { it.createdAtEpochMillis }) }
     MaterialTheme(colorScheme = if(darkMode) dark else light) {
+      CompositionLocalProvider(LocalAppearance provides appearance) {
+        val grid = paperGrid()
+        CompositionLocalProvider(LocalGrid provides grid) {
         // Updater and editor state live above adaptive layout branches.
         UpdateControls(
-            blocked = creating || editor != null || editingNote || deleting != null || error != null,
+            blocked = creating || editor != null || editingNote || deleting != null || error != null || settingsOpen || devicesOpen,
             onExit = onExit, dialogHeight = dialogHeight
         ) { openUpdates, updatesEnabled ->
-        Surface(Modifier.fillMaxSize(),color = MaterialTheme.colorScheme.background) {
+        Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
+            TitleBar(windowState,onExit)
+            Surface(Modifier.weight(1f).fillMaxWidth(),color = MaterialTheme.colorScheme.background) {
             BoxWithConstraints(Modifier.fillMaxSize().padding(8.dp).clipToBounds()) {
                 val metrics = AdaptiveLayout.forWidth(maxWidth.value,preferredPanel)
                 val compact = metrics.mode == WindowMode.COMPACT
@@ -204,7 +221,6 @@ private fun Diary(store: DiaryStore, onExit: () -> Unit, windowHeight: Dp, onRes
                 val paperWidth = (maxWidth.value-pageStart.value).coerceAtLeast(1f)
                 val narrowPage = paperWidth < 590f
                 val density = LocalDensity.current
-                val lineStep = with(density) { 30.sp.toDp() }
                 Column(Modifier.fillMaxSize().padding(start=pageStart).clip(RoundedCornerShape(14.dp)).background(MaterialTheme.colorScheme.surface)) {
                     Row(Modifier.fillMaxWidth().background(Brush.linearGradient(listOf(Color(0xff435b43),Color(0xff819477)))).padding(metrics.coverPadding.dp),
                         verticalAlignment = Alignment.CenterVertically) {
@@ -229,33 +245,23 @@ private fun Diary(store: DiaryStore, onExit: () -> Unit, windowHeight: Dp, onRes
                         Spacer(Modifier.weight(1f))
                         TextButton(onClick = { select(selected.plusDays(1)) }) { Text("День ›") }
                     }
-                    val line = if(darkMode) Color(0xff616b5e) else Color(0xffd7cdb8)
                     key(selected) {
-                        Column(Modifier.weight(1f).fillMaxWidth().drawBehind {
-                            val spacing = lineStep.roundToPx().toFloat().coerceAtLeast(1f)
-                            var y = ((6.dp.toPx() + spacing*0.9f - paperScroll.value) % spacing + spacing) % spacing
-                            while(y < size.height) { drawLine(line,Offset(0f,y),Offset(size.width,y),1.dp.toPx().coerceAtMost(1.5f)); y += spacing }
-                            val margin = (metrics.paperInset*0.55f).dp.toPx()
-                            drawLine(line,Offset(margin,0f),Offset(margin,size.height),1f)
-                        }.verticalScroll(paperScroll).padding(start = metrics.paperInset.dp,end = 16.dp,top = 6.dp,bottom = 20.dp),
-                            verticalArrangement = Arrangement.spacedBy(0.dp)) {
+                        Column(Modifier.weight(1f).fillMaxWidth().sheet(paperScroll).verticalScroll(paperScroll)
+                            .padding(start=metrics.paperInset.dp.coerceAtLeast(28.dp),end=16.dp,bottom=20.dp),
+                            verticalArrangement=Arrangement.spacedBy(0.dp)) {
                             val sections = listOf("Приоритетные" to tasks.filter { it.priority },
                                 "Работа" to tasks.filter { !it.priority && it.category == TaskCategory.WORK },
                                 "Личные" to tasks.filter { !it.priority && it.category == TaskCategory.PERSONAL })
                             sections.forEach { (heading, items) ->
-                                Text(heading,Modifier.paperRows(lineStep),fontSize = 19.sp,lineHeight=30.sp,fontWeight = FontWeight.Bold,fontFamily = FontFamily.Serif,
-                                    color = MaterialTheme.colorScheme.primary)
-                                if(items.isEmpty()) Text("Нет задач",Modifier.paperRows(lineStep),fontSize = 13.sp,lineHeight=30.sp,color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                items.forEach { task ->
-                                    TaskRow(task,narrowPage,lineStep,onToggle = { attempt { store.save(task.copy(status = if(task.status == TaskStatus.DONE) TaskStatus.PLANNED else TaskStatus.DONE,updatedAtEpochMillis = System.currentTimeMillis())); refresh() } },
+                                PaperText(heading,heading=true)
+                                if(items.isEmpty()) PaperText("Нет задач",small=true)
+                                items.forEach { task -> key(task.id) {
+                                    TaskRow(task,onStatus={ status -> attempt { store.save(task.copy(status=status,updatedAtEpochMillis=System.currentTimeMillis())); refresh() } },
                                         onEdit = { editor = task },onDelete = { deleting = task })
-                                }
+                                } }
                             }
-                            Row(Modifier.fillMaxWidth().paperRows(lineStep),verticalAlignment = Alignment.CenterVertically) {
-                                Text("Заметки дня",Modifier.weight(1f),fontSize = 19.sp,lineHeight=30.sp,fontWeight = FontWeight.Bold,fontFamily = FontFamily.Serif,color = MaterialTheme.colorScheme.primary)
-                                TextButton(onClick = { editingNote = true }) { Text("Изменить") }
-                            }
-                            Text(note.ifBlank { "Пока нет заметок" },Modifier.paperRows(lineStep),fontSize = 16.sp,lineHeight = 30.sp)
+                            PaperText("Заметки дня",Modifier.fillMaxWidth().clickable{editingNote=true},heading=true)
+                            PaperText(note.ifBlank { "Пока нет заметок" },Modifier.fillMaxWidth().clickable{editingNote=true},rich=true)
                         }
                     }
                 }
@@ -267,21 +273,13 @@ private fun Diary(store: DiaryStore, onExit: () -> Unit, windowHeight: Dp, onRes
                         .width(sideWidth).fillMaxHeight().clip(RoundedCornerShape(14.dp)).background(MaterialTheme.colorScheme.surface)) {
                         Column(Modifier.fillMaxSize().verticalScroll(sidebarScroll).padding(12.dp),
                             verticalArrangement=Arrangement.spacedBy(10.dp)) {
-                            Row(verticalAlignment=Alignment.CenterVertically) {
-                                Text("Листамия",Modifier.weight(1f),fontFamily=FontFamily.Serif,fontWeight=FontWeight.Bold,fontSize=24.sp)
-                                if (compact) TextButton(onClick={ drawerOpen=false }) { Text("×") }
-                            }
+                            if (compact) TextButton(onClick={ drawerOpen=false }) { Text("Закрыть меню") }
                             CalendarPane(month,selected,{ month=it },{ select(it); if(compact) drawerOpen=false })
                             HorizontalDivider()
                             Button(onClick={ select(LocalDate.now()); drawerOpen=false },modifier=Modifier.fillMaxWidth()) { Text("Сегодня") }
                             OutlinedButton(onClick={ creating=true; drawerOpen=false },modifier=Modifier.fillMaxWidth()) { Text("＋ Задача") }
                             OutlinedButton(onClick={ editingNote=true; drawerOpen=false },modifier=Modifier.fillMaxWidth()) { Text("Заметка дня") }
-                            Row(verticalAlignment=Alignment.CenterVertically) {
-                                Text("Тёмная тема",Modifier.weight(1f))
-                                Switch(darkMode,{ value -> attempt { store.setPreference("theme",if(value) "DARK" else "LIGHT"); darkMode=value } })
-                            }
-                            OutlinedButton(onClick={ drawerOpen=false; openUpdates() },modifier=Modifier.fillMaxWidth(),enabled=updatesEnabled) { Text("Настройки обновлений") }
-                            Text("Windows · "+UpdateVersion.DISPLAY,fontSize=11.sp,color=MaterialTheme.colorScheme.onSurfaceVariant)
+                            OutlinedButton(onClick={ drawerOpen=false; settingsOpen=true },modifier=Modifier.fillMaxWidth(),enabled=updatesEnabled) { Text("Настройки") }
                         }
                     }
                 }
@@ -296,6 +294,10 @@ private fun Diary(store: DiaryStore, onExit: () -> Unit, windowHeight: Dp, onRes
                 }
             }
         }
+        }
+        }
+        if(settingsOpen) SettingsDialog(appearance,{ a -> attempt { applyAppearance(a) } },dialogHeight,openUpdates,{devicesOpen=true},{settingsOpen=false},UpdateVersion.DISPLAY)
+        if(devicesOpen) DeviceSettingsDialog(store,dialogHeight,{devicesOpen=false})
         }
         if(creating || editor != null) TaskDialog(selected,editor,dialogHeight,onClose = { creating = false; editor = null },onSave = { task ->
             attempt { store.save(task); refresh(); creating = false; editor = null }
@@ -312,6 +314,8 @@ private fun Diary(store: DiaryStore, onExit: () -> Unit, windowHeight: Dp, onRes
             dismissButton = { TextButton(onClick = { deleting = null }) { Text("Отмена") } }) }
         error?.let { message -> AlertDialog(onDismissRequest = { error = null },title = { Text("Ошибка") },
             text = { Column(Modifier.heightIn(max=dialogHeight).verticalScroll(rememberScrollState())) { Text(message) } },confirmButton = { TextButton(onClick = { error = null }) { Text("Закрыть") } }) }
+        }
+      }
     }
 }
 
@@ -346,25 +350,48 @@ private fun CalendarPane(month: YearMonth, selected: LocalDate, onMonth: (YearMo
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun TaskRow(task: TaskEntity,narrow: Boolean,lineStep: Dp,onToggle: ()->Unit,onEdit: ()->Unit,onDelete: ()->Unit) {
-    Row(Modifier.fillMaxWidth().paperRows(lineStep),verticalAlignment = Alignment.Top) {
-        Checkbox(task.status == TaskStatus.DONE,{ onToggle() },modifier = Modifier.size(36.dp))
-        Column(Modifier.weight(1f).clickable(onClick = onEdit).padding(horizontal=5.dp)) {
-            Text(task.title,fontSize = 16.sp,lineHeight=30.sp)
-            if(task.description.isNotBlank()) Text(task.description,fontSize = 13.sp,lineHeight=30.sp,maxLines = 2)
+private fun TaskRow(task: TaskEntity,onStatus:(TaskStatus)->Unit,onEdit:()->Unit,onDelete:()->Unit) {
+    fun label(s:TaskStatus)=when(s){TaskStatus.PLANNED->"Запланирована";TaskStatus.DONE->"Выполнена";TaskStatus.NOT_DONE->"Не выполнена";TaskStatus.MISSED->"Пропущена"}
+    val g=LocalGrid.current
+    val rowDp=with(LocalDensity.current){g.row.toDp()}
+    val color=when(task.status){TaskStatus.DONE->if(LocalAppearance.current.dark)Color(0xFF91C9A0)else Color(0xFF357A49);TaskStatus.NOT_DONE->MaterialTheme.colorScheme.error;TaskStatus.MISSED->MaterialTheme.colorScheme.onSurfaceVariant;TaskStatus.PLANNED->MaterialTheme.colorScheme.primary}
+    Row(Modifier.fillMaxWidth().paperAligned(false),verticalAlignment=Alignment.Top) {
+        ContextMenuArea(items={TaskStatus.entries.map{v->ContextMenuItem((if(v==task.status)"✓  "else"    ")+label(v)){onStatus(v)}}}) {
+            Box(Modifier.size(rowDp).clickable{onStatus(if(task.status==TaskStatus.DONE)TaskStatus.PLANNED else TaskStatus.DONE)}
+                .semantics{contentDescription="Статус: "+label(task.status)},contentAlignment=Alignment.Center) {
+                Canvas(Modifier.size(18.dp)) {
+                    val stroke=2.dp.toPx();fun p(x:Float,y:Float)=Offset(x*size.width,y*size.height)
+                    fun l(x:Float,y:Float,x2:Float,y2:Float)=drawLine(color,p(x,y),p(x2,y2),stroke,cap=StrokeCap.Round)
+                    when(task.status){TaskStatus.PLANNED->drawCircle(color,size.minDimension*.37f,style=Stroke(stroke));TaskStatus.DONE->{l(.13f,.53f,.40f,.79f);l(.40f,.79f,.88f,.22f)};TaskStatus.NOT_DONE->{l(.5f,.16f,.5f,.60f);drawCircle(color,stroke/2,p(.5f,.84f))};TaskStatus.MISSED->l(.18f,.5f,.82f,.5f)}
+                }
+            }
         }
-        TextButton(onClick = onEdit,modifier=Modifier.semantics { contentDescription="Изменить задачу" },contentPadding=PaddingValues(horizontal=if(narrow) 6.dp else 12.dp)) { Text(if(narrow) "✎" else "Изменить") }
-        TextButton(onClick = onDelete,modifier=Modifier.semantics { contentDescription="Удалить задачу" },contentPadding=PaddingValues(horizontal=if(narrow) 6.dp else 12.dp)) { Text(if(narrow) "×" else "Удалить",color = MaterialTheme.colorScheme.error) }
+        ContextMenuArea(items={listOf(ContextMenuItem("Редактировать",onEdit),ContextMenuItem("Удалить",onDelete))},modifier=Modifier.weight(1f)) {
+            Column(Modifier.fillMaxWidth().clickable(onClick=onEdit)) {
+                PaperText(task.title)
+                if(task.description.isNotBlank())PaperText(task.description,small=true,rich=true)
+            }
+        }
     }
 }
 
-// Quantize content blocks to the paper's line spacing, including multi-line tasks.
-private fun Modifier.paperRows(step: Dp): Modifier = layout { measurable, constraints ->
-    val p = measurable.measure(constraints.copy(minHeight=0))
-    val grid = step.roundToPx().coerceAtLeast(1)
-    val h = constraints.constrainHeight(((p.height+grid-1)/grid)*grid)
-    layout(p.width,h) { p.placeRelative(0,0) }
+@OptIn(ExperimentalFoundationApi::class)
+@Composable private fun WindowScope.TitleBar(state:WindowState,onExit:()->Unit) {
+    val color=MaterialTheme.colorScheme.primary
+    val foreground=MaterialTheme.colorScheme.onPrimary
+    fun maximize(){state.placement=if(state.placement==WindowPlacement.Maximized)WindowPlacement.Floating else WindowPlacement.Maximized}
+    Row(Modifier.fillMaxWidth().height(42.dp).background(color),verticalAlignment=Alignment.CenterVertically) {
+        Box(Modifier.weight(1f)) {
+            WindowDraggableArea { Box(Modifier.fillMaxWidth().height(42.dp).pointerInput(state){detectTapGestures(onDoubleTap={maximize()})},contentAlignment=Alignment.CenterStart) {
+                Text("Листамия",Modifier.padding(start=16.dp),fontFamily=Handwriting,fontWeight=FontWeight.Bold,fontSize=28.sp,color=foreground)
+            } }
+        }
+        TextButton(onClick={state.isMinimized=true},modifier=Modifier.width(44.dp).semantics{contentDescription="Свернуть"}){Text("−",color=foreground,fontSize=20.sp)}
+        TextButton(onClick={maximize()},modifier=Modifier.width(44.dp).semantics{contentDescription="Развернуть или восстановить"}){Text(if(state.placement==WindowPlacement.Maximized)"❐"else"□",color=foreground,fontSize=18.sp)}
+        TextButton(onClick=onExit,modifier=Modifier.width(44.dp).semantics{contentDescription="Закрыть окно"}){Text("×",color=foreground,fontSize=23.sp)}
+    }
 }
 
 @Composable

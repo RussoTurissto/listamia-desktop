@@ -30,11 +30,12 @@ compose.desktop {
             targetFormats(TargetFormat.Exe, TargetFormat.Msi)
             packageName = "Listamia"
             // Windows installer version must increase even between candidates.
-            packageVersion = "0.1.4"
+            packageVersion = "0.1.5"
             description = "Listamia personal diary"
             vendor = "Listamia"
-            modules("java.sql", "java.logging", "java.naming", "jdk.unsupported")
+            modules("java.sql", "java.logging", "java.naming", "jdk.unsupported", "jdk.localedata")
             windows {
+                iconFile.set(project.file("assets/listamia.ico"))
                 menuGroup = "Listamia"
                 shortcut = true
                 perUserInstall = true

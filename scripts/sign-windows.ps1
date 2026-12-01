@@ -171,7 +171,7 @@ try {
     $launcherHash = (Get-FileHash -LiteralPath $launcher[0].FullName -Algorithm SHA256).Hash
     $dest = Join-Path $temp 'installer'
     New-Item -ItemType Directory -Path $dest | Out-Null
-    Invoke-Bounded -program (Join-Path $env:JAVA_HOME 'bin\jpackage.exe') -arguments @('--type','exe','--name','Listamia','--app-image',$image,'--dest',$dest,'--app-version','0.1.4','--vendor','Listamia','--description','Listamia personal diary','--win-menu','--win-menu-group','Listamia','--win-shortcut','--win-per-user-install','--win-dir-chooser','--win-upgrade-uuid','a9152aa0-5878-47d1-9799-72c1c06ff90a') -seconds 480 -stage 'Package signed app image'
+    Invoke-Bounded -program (Join-Path $env:JAVA_HOME 'bin\jpackage.exe') -arguments @('--type','exe','--name','Listamia','--app-image',$image,'--dest',$dest,'--app-version','0.1.5','--icon',(Resolve-Path 'assets/listamia.ico').Path,'--vendor','Listamia','--description','Listamia personal diary','--win-menu','--win-menu-group','Listamia','--win-shortcut','--win-per-user-install','--win-dir-chooser','--win-upgrade-uuid','a9152aa0-5878-47d1-9799-72c1c06ff90a') -seconds 480 -stage 'Package signed app image'
     if ((Get-FileHash -LiteralPath $launcher[0].FullName -Algorithm SHA256).Hash -ne $launcherHash) { throw 'Packaging modified the signed launcher' }
     AssertSignature $launcher[0].FullName
     $installers = @(Get-ChildItem -LiteralPath $dest -Filter *.exe -File)
@@ -179,12 +179,12 @@ try {
     Write-Host '[sign] Signing final installer'
     SignFile $installers[0].FullName
     New-Item -ItemType Directory -Force dist | Out-Null
-    $out = 'dist/Listamia-0.1.0-rc4.exe'
+    $out = 'dist/Listamia-0.1.0-rc5.exe'
     Copy-Item -LiteralPath $installers[0].FullName -Destination $out
     Copy-Item -LiteralPath $cer -Destination 'dist/Listamia.cer'
     AssertSignature $out
     $hash = (Get-FileHash -LiteralPath $out -Algorithm SHA256).Hash.ToLowerInvariant()
-    "$hash  Listamia-0.1.0-rc4.exe" | Set-Content -Encoding ascii dist/SHA256SUMS.txt
+    "$hash  Listamia-0.1.0-rc5.exe" | Set-Content -Encoding ascii dist/SHA256SUMS.txt
     "Launcher SHA-256: $launcherHash" | Write-Host
     Get-Content dist/SHA256SUMS.txt
 } finally {
