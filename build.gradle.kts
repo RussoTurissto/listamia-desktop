@@ -1,0 +1,36 @@
+import org.jetbrains.compose.desktop.application.dsl.TargetFormat
+plugins {
+    kotlin("jvm") version "2.1.20"
+    kotlin("plugin.serialization") version "2.1.20"
+    id("org.jetbrains.kotlin.plugin.compose") version "2.1.20"
+    id("org.jetbrains.compose") version "1.8.2"
+}
+version = "0.1.0"
+kotlin { jvmToolchain(17) }
+dependencies {
+    implementation(compose.desktop.currentOs)
+    implementation(compose.material3)
+    implementation("org.jetbrains.kotlinx:kotlinx-serialization-json:1.8.1")
+    implementation("org.xerial:sqlite-jdbc:3.49.1.0")
+    testImplementation(kotlin("test-junit"))
+}
+compose.desktop {
+    application {
+        mainClass = "com.listamia.app.MainKt"
+        nativeDistributions {
+            targetFormats(TargetFormat.Exe, TargetFormat.Msi)
+            packageName = "Listamia"
+            packageVersion = "0.1.0"
+            description = "Listamia personal diary"
+            vendor = "Listamia"
+            modules("java.sql", "java.logging", "java.naming", "jdk.unsupported")
+            windows {
+                menuGroup = "Listamia"
+                shortcut = true
+                perUserInstall = true
+                dirChooser = true
+                upgradeUuid = "a9152aa0-5878-47d1-9799-72c1c06ff90a"
+            }
+        }
+    }
+}
