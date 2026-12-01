@@ -38,7 +38,7 @@ private val dark = darkColorScheme(primary = Color(0xffafc59d), background = Col
 
 fun main() = application {
     val opened = remember { runCatching { DiaryStore(DiaryStore.defaultPath()) } }
-    Window(onCloseRequest = ::exitApplication, title = "Листамия — 0.1.0-rc1",
+    Window(onCloseRequest = ::exitApplication, title = "Листамия — 0.1.0-rc2",
         state = rememberWindowState(width = 1100.dp, height = 780.dp)) {
         LaunchedEffect(Unit) { window.minimumSize = Dimension(760,520) }
         val store = opened.getOrNull()
@@ -85,7 +85,7 @@ private fun Diary(store: DiaryStore) {
                         Text("Тёмная тема",Modifier.weight(1f))
                         Switch(darkMode,{ value -> attempt { store.setPreference("theme",if(value) "DARK" else "LIGHT"); darkMode = value } })
                     }
-                    Text("Windows · 0.1.0-rc1", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text("Windows · 0.1.0-rc2", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
                 Column(Modifier.weight(1f).fillMaxHeight().clip(RoundedCornerShape(14.dp)).background(MaterialTheme.colorScheme.surface)) {
                     Box(Modifier.fillMaxWidth().background(Brush.linearGradient(listOf(Color(0xff435b43),Color(0xff819477)))).padding(18.dp)) {

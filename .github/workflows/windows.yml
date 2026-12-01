@@ -45,21 +45,27 @@ jobs:
             if (-not $wix) { throw "WiX 3 not found" }
             Join-Path $wix.FullName "bin" | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
           }
-      - name: Package Windows EXE
-        run: gradle --no-daemon packageExe
-      - name: Check installer and hash
+      - name: Check signing script syntax
         shell: pwsh
         run: |
-          $exe = Get-ChildItem build/compose/binaries/main/exe -Filter *.exe | Select-Object -First 1
-          if (-not $exe -or $exe.Length -lt 1000000) { throw "Installer missing or too small" }
-          New-Item -ItemType Directory -Force dist | Out-Null
-          Copy-Item $exe.FullName dist/Listamia-0.1.0-rc1.exe
-          $hash = (Get-FileHash dist/Listamia-0.1.0-rc1.exe -Algorithm SHA256).Hash.ToLowerInvariant()
-          "$hash  Listamia-0.1.0-rc1.exe" | Set-Content -Encoding ascii dist/SHA256SUMS.txt
-          Get-Content dist/SHA256SUMS.txt
+          foreach ($script in @('scripts/new-windows-certificate.ps1','scripts/sign-windows.ps1')) {
+            $tokens = $null
+            $errors = $null
+            [void][System.Management.Automation.Language.Parser]::ParseFile((Resolve-Path $script).Path,[ref]$tokens,[ref]$errors)
+            if ($errors.Count -gt 0) { $errors | Out-String | Write-Host; throw "Script syntax invalid: $script" }
+          }
+      - name: Sign launcher and package signed Windows installer
+        if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+        shell: pwsh
+        env:
+          LISTAMIA_WINDOWS_PFX_BASE64: ${{ secrets.LISTAMIA_WINDOWS_PFX_BASE64 }}
+          LISTAMIA_WINDOWS_PFX_PASSWORD: ${{ secrets.LISTAMIA_WINDOWS_PFX_PASSWORD }}
+          LISTAMIA_WINDOWS_CERT_SHA256: ${{ secrets.LISTAMIA_WINDOWS_CERT_SHA256 }}
+        run: ./scripts/sign-windows.ps1
       - uses: actions/upload-artifact@v4
+        if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
         with:
-          name: listamia-windows-0.1.0-rc1
+          name: listamia-windows-0.1.0-rc2-signed
           path: dist/
           if-no-files-found: error
           retention-days: 30

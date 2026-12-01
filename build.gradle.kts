@@ -20,7 +20,8 @@ compose.desktop {
         nativeDistributions {
             targetFormats(TargetFormat.Exe, TargetFormat.Msi)
             packageName = "Listamia"
-            packageVersion = "0.1.0"
+            // Windows installer version must increase even between candidates.
+            packageVersion = "0.1.2"
             description = "Listamia personal diary"
             vendor = "Listamia"
             modules("java.sql", "java.logging", "java.naming", "jdk.unsupported")

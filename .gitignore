@@ -6,3 +6,10 @@ local.properties
 *.db
 *.db-wal
 *.db-shm
+
+# Never commit signing material
+*.pfx
+*.p12
+*.key
+*.pem
+*.base64
