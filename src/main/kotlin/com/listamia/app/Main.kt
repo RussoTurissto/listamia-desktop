@@ -85,7 +85,7 @@ fun main(args: Array<String>) = application {
         PersistWindowGeometry(window, store, geometry)
         if (store == null) {
             MaterialTheme { Surface(Modifier.fillMaxSize()) { Box(contentAlignment = Alignment.Center) {
-                Text("Не удалось открыть ежедневник.\n" + (opened.exceptionOrNull()?.message ?: "Ошибка базы данных"))
+                Column(horizontalAlignment=Alignment.CenterHorizontally) { Text("Не удалось открыть ежедневник.\n" + (opened.exceptionOrNull()?.message ?: "Ошибка базы данных")); Button(onClick=::exitApplication){Text("Закрыть")} }
             } } }
         } else Diary(store, state, onExit = ::exitApplication, windowHeight = state.size.height,
             onResizeObserved = if(smoke) { value -> observed = value } else null)
@@ -295,7 +295,6 @@ private fun WindowScope.Diary(store: DiaryStore, windowState: WindowState, onExi
             }
         }
         }
-        }
         if(settingsOpen) SettingsDialog(appearance,{ a -> attempt { applyAppearance(a) } },dialogHeight,openUpdates,{devicesOpen=true},{settingsOpen=false},UpdateVersion.DISPLAY)
         if(devicesOpen) DeviceSettingsDialog(store,dialogHeight,{devicesOpen=false})
         }
@@ -368,7 +367,7 @@ private fun TaskRow(task: TaskEntity,onStatus:(TaskStatus)->Unit,onEdit:()->Unit
                 }
             }
         }
-        ContextMenuArea(items={listOf(ContextMenuItem("Редактировать",onEdit),ContextMenuItem("Удалить",onDelete))},modifier=Modifier.weight(1f)) {
+        ContextMenuArea(items={listOf(ContextMenuItem("Редактировать",onEdit),ContextMenuItem("Удалить",onDelete))},state=remember { ContextMenuState() },modifier=Modifier.weight(1f)) {
             Column(Modifier.fillMaxWidth().clickable(onClick=onEdit)) {
                 PaperText(task.title)
                 if(task.description.isNotBlank())PaperText(task.description,small=true,rich=true)
