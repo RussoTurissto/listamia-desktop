@@ -87,7 +87,7 @@ fun main(args: Array<String>) = application {
             MaterialTheme { Surface(Modifier.fillMaxSize()) { Box(contentAlignment = Alignment.Center) {
                 Column(horizontalAlignment=Alignment.CenterHorizontally) { Text("Не удалось открыть ежедневник.\n" + (opened.exceptionOrNull()?.message ?: "Ошибка базы данных")); Button(onClick=::exitApplication){Text("Закрыть")} }
             } } }
-        } else Diary(store, state, onExit = ::exitApplication, windowHeight = state.size.height,
+        } else Diary(store, state, onExit = ::exitApplication, windowHeight = state.size.height, remindersEnabled = !smoke,
             onResizeObserved = if(smoke) { value -> observed = value } else null)
         if(smoke && report != null) {
             LaunchedEffect(Unit) {
@@ -162,7 +162,7 @@ fun main(args: Array<String>) = application {
 private data class ResizeObservation(val width: Float,val height: Float,val mode: WindowMode,val dock: Float)
 
 @Composable
-private fun WindowScope.Diary(store: DiaryStore, windowState: WindowState, onExit: () -> Unit, windowHeight: Dp, onResizeObserved: ((ResizeObservation)->Unit)? = null) {
+private fun WindowScope.Diary(store: DiaryStore, windowState: WindowState, onExit: () -> Unit, windowHeight: Dp, remindersEnabled:Boolean, onResizeObserved: ((ResizeObservation)->Unit)? = null) {
     var selected by remember { mutableStateOf(LocalDate.now()) }
     var month by remember { mutableStateOf(YearMonth.from(selected)) }
     var rows by remember { mutableStateOf(emptyList<TaskEntity>()) }
@@ -171,6 +171,8 @@ private fun WindowScope.Diary(store: DiaryStore, windowState: WindowState, onExi
     val darkMode = appearance.dark
     var settingsOpen by remember { mutableStateOf(false) }
     var devicesOpen by remember { mutableStateOf(false) }
+    var reminderMessages by remember { mutableStateOf(emptyList<String>()) }
+    if(remindersEnabled) RunningReminders(store) { messages -> reminderMessages=(reminderMessages+messages).takeLast(20) }
     fun applyAppearance(a:Appearance) { store.setPreference("appearance.v1",a.encode()); appearance=a }
     var error by remember { mutableStateOf<String?>(null) }
     var editor by remember { mutableStateOf<TaskEntity?>(null) }
@@ -202,7 +204,7 @@ private fun WindowScope.Diary(store: DiaryStore, windowState: WindowState, onExi
         CompositionLocalProvider(LocalGrid provides grid) {
         // Updater and editor state live above adaptive layout branches.
         UpdateControls(
-            blocked = creating || editor != null || editingNote || deleting != null || error != null || settingsOpen || devicesOpen,
+            blocked = creating || editor != null || editingNote || deleting != null || error != null || settingsOpen || devicesOpen || reminderMessages.isNotEmpty(),
             onExit = onExit, dialogHeight = dialogHeight
         ) { openUpdates, updatesEnabled ->
         Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
@@ -298,15 +300,15 @@ private fun WindowScope.Diary(store: DiaryStore, windowState: WindowState, onExi
         if(settingsOpen) SettingsDialog(appearance,{ a -> attempt { applyAppearance(a) } },dialogHeight,openUpdates,{devicesOpen=true},{settingsOpen=false},UpdateVersion.DISPLAY)
         if(devicesOpen) DeviceSettingsDialog(store,dialogHeight,{devicesOpen=false})
         }
-        if(creating || editor != null) TaskDialog(selected,editor,dialogHeight,onClose = { creating = false; editor = null },onSave = { task ->
-            attempt { store.save(task); refresh(); creating = false; editor = null }
-        })
-        if(editingNote) {
-            var draft by remember(selected) { mutableStateOf(note) }
-            AlertDialog(onDismissRequest = { editingNote = false },title = { Text("Заметки дня") },
-                text = { OutlinedTextField(draft,{ draft = it },modifier = Modifier.fillMaxWidth().height(dialogHeight.coerceAtMost(260.dp)),label = { Text("Заметка") }) },
-                confirmButton = { Button(onClick = { attempt { store.saveNote(DailyNoteEntity(selected.toEpochDay(),draft,System.currentTimeMillis())); refresh(); editingNote = false } },enabled = draft.length <= 100000) { Text("Сохранить") } },
-                dismissButton = { TextButton(onClick = { editingNote = false }) { Text("Отмена") } })
+        if(creating || editor != null) TaskEditorDialog(store,selected,editor,dialogHeight,
+            onClose = { creating = false; editor = null },onSaved = { attempt{refresh()}; creating=false; editor=null })
+        if(editingNote) NoteEditorDialog(store,selected,note,dialogHeight,
+            onClose = { attempt{refresh()}; editingNote=false },
+            onDay = { day -> select(day) })
+        if(reminderMessages.isNotEmpty()&&!creating&&editor==null&&!editingNote&&!settingsOpen&&!devicesOpen&&deleting==null&&error==null) {
+            AlertDialog(onDismissRequest={reminderMessages=emptyList()},title={Text("Напоминания")},
+                text={Column(Modifier.heightIn(max=dialogHeight).verticalScroll(rememberScrollState())){reminderMessages.forEach{Text(it)}}},
+                confirmButton={TextButton(onClick={reminderMessages=emptyList()}){Text("Закрыть")}})
         }
         deleting?.let { task -> AlertDialog(onDismissRequest = { deleting = null },title = { Text("Удалить задачу?") },
             text = { Column(Modifier.heightIn(max=dialogHeight).verticalScroll(rememberScrollState())) { Text(task.title) } },confirmButton = { Button(onClick = { attempt { store.delete(task); refresh(); deleting = null } }) { Text("Удалить") } },
@@ -395,26 +397,3 @@ private fun TaskRow(task: TaskEntity,onStatus:(TaskStatus)->Unit,onEdit:()->Unit
     }
 }
 
-@Composable
-private fun TaskDialog(day: LocalDate, original: TaskEntity?, dialogHeight: Dp, onClose: ()->Unit,onSave: (TaskEntity)->Unit) {
-    var title by remember(original) { mutableStateOf(original?.title.orEmpty()) }
-    var description by remember(original) { mutableStateOf(original?.description.orEmpty()) }
-    var category by remember(original) { mutableStateOf(original?.category ?: TaskCategory.PERSONAL) }
-    var priority by remember(original) { mutableStateOf(original?.priority ?: false) }
-    AlertDialog(onDismissRequest = onClose,title = { Text(if(original == null) "Новая задача" else "Изменить задачу") },
-        text = { Column(Modifier.heightIn(max=dialogHeight).verticalScroll(rememberScrollState()),verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            OutlinedTextField(title,{ title = it },label = { Text("Название") },singleLine = true,modifier = Modifier.fillMaxWidth())
-            OutlinedTextField(description,{ description = it },label = { Text("Описание") },modifier = Modifier.fillMaxWidth(),minLines = 2,maxLines = 5)
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                FilterChip(category == TaskCategory.WORK,{ category = TaskCategory.WORK },{ Text("Работа") })
-                FilterChip(category == TaskCategory.PERSONAL,{ category = TaskCategory.PERSONAL },{ Text("Личные") })
-            }
-            Row(verticalAlignment = Alignment.CenterVertically) { Checkbox(priority,{ priority = it }); Text("Приоритетная") }
-        } },
-        confirmButton = { Button(enabled = title.isNotBlank() && title.trim().length <= 500 && description.length <= 100000,onClick = {
-            val now = System.currentTimeMillis()
-            onSave(original?.copy(title = title.trim(),description = description,category = category,priority = priority,updatedAtEpochMillis = now)
-                ?: TaskEntity.create(day,title,category,priority,description,now))
-        }) { Text("Сохранить") } },
-        dismissButton = { TextButton(onClick = onClose) { Text("Отмена") } })
-}
