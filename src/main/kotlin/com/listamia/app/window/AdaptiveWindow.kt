@@ -36,7 +36,7 @@ internal data class AdaptiveLayout(
                 else -> WindowMode.EXPANDED
             }
             val scale = ((available-440f)/660f).coerceIn(0f,1f)
-            return AdaptiveLayout(mode,panel,limit,drawer,19f+6f*scale,10f+8f*scale,22f+12f*scale)
+            return AdaptiveLayout(mode,panel,limit,drawer,22f,10f+8f*scale,22f+12f*scale)
         }
     }
 }

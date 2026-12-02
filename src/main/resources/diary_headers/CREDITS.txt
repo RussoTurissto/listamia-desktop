@@ -1,0 +1,13 @@
+Listamia 0.6.2 — header artwork
+CC0 1.0 source photographs; cropped, resized and color graded for Listamia.
+License: https://creativecommons.org/publicdomain/zero/1.0/
+mountains: https://commons.wikimedia.org/wiki/File:Mountains_Landscape.jpg
+lake: https://commons.wikimedia.org/wiki/File:Lake_Mountain_Landscape.jpg
+lavender: https://commons.wikimedia.org/wiki/File:Purple_lavender_field_%28Unsplash%29.jpg
+sakura: https://commons.wikimedia.org/wiki/File:Cherry_blossom_trees_during_the_spring..jpg
+coast: https://commons.wikimedia.org/wiki/File:Sunset_over_beach_%28Unsplash%29.jpg
+stars: https://commons.wikimedia.org/wiki/File:Milky_Way_Night_Sky_%28Unsplash%29.jpg
+autumn: https://commons.wikimedia.org/wiki/File:Autumn_leaves%2C_Valea_Morilor_park.jpg
+library: https://commons.wikimedia.org/wiki/File:Chantilly_library_study_%28Unsplash%29.jpg
+japanese: https://commons.wikimedia.org/wiki/File:The_Japanese_Garden_%28Unsplash%29.jpg
+gold: https://commons.wikimedia.org/wiki/File:Interior_view_-_Hakasalmi_Villa_-_DSC04424.JPG

@@ -5,11 +5,13 @@ plugins {
     id("org.jetbrains.kotlin.plugin.compose") version "2.1.20"
     id("org.jetbrains.compose") version "1.8.2"
 }
-version = "0.2.2"
+version = "0.2.3"
 kotlin { jvmToolchain(17) }
 dependencies {
     implementation(compose.desktop.currentOs)
     implementation(compose.material3)
+    implementation("net.java.dev.jna:jna-platform:5.16.0")
+    implementation("com.formdev:flatlaf:3.6.1")
     implementation("org.jetbrains.kotlinx:kotlinx-serialization-json:1.8.1")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-swing:1.10.2")
     implementation("org.xerial:sqlite-jdbc:3.49.1.0")
@@ -30,7 +32,7 @@ compose.desktop {
             targetFormats(TargetFormat.Exe, TargetFormat.Msi)
             packageName = "Listamia"
             // Windows installer version must increase even between candidates.
-            packageVersion = "0.2.2"
+            packageVersion = "0.2.3"
             description = "Listamia personal diary"
             vendor = "Listamia"
             modules("java.sql", "java.logging", "java.naming", "jdk.unsupported", "jdk.localedata")

@@ -20,8 +20,8 @@ class DiaryStore(private val path: Path) {
             c.createStatement().use { s ->
                 s.execute("PRAGMA journal_mode=WAL")
                 val version = s.executeQuery("PRAGMA user_version").use { it.next(); it.getInt(1) }
-                require(version in 0..2) { "Версия базы данных не поддерживается" }
-                if(version==1) backupBeforeUpgrade(c)
+                require(version in 0..3) { "Версия базы данных не поддерживается" }
+                if(version in 1..2) backupBeforeUpgrade(c, version)
             }
             c.autoCommit = false
             try {
@@ -34,15 +34,20 @@ class DiaryStore(private val path: Path) {
                     s.execute("CREATE TABLE IF NOT EXISTS attachments(id TEXT PRIMARY KEY NOT NULL, owner TEXT NOT NULL, name TEXT NOT NULL, mime TEXT NOT NULL, bytes INTEGER NOT NULL, added INTEGER NOT NULL, data BLOB NOT NULL)")
                     s.execute("CREATE INDEX IF NOT EXISTS attachments_owner ON attachments(owner)")
                     s.execute("CREATE TABLE IF NOT EXISTS delivered_reminders(id TEXT PRIMARY KEY NOT NULL, due INTEGER NOT NULL)")
-                    s.execute("PRAGMA user_version=2")
+                    s.execute("""CREATE TABLE IF NOT EXISTS task_categories (
+                        id TEXT PRIMARY KEY NOT NULL, title TEXT NOT NULL, color INTEGER,
+                        icon TEXT NOT NULL DEFAULT 'folder', position INTEGER NOT NULL, hidden INTEGER NOT NULL DEFAULT 0
+                    )""")
+                    s.execute("INSERT OR IGNORE INTO task_categories(id,title,icon,position) VALUES ('WORK','Работа','folder',0),('PERSONAL','Личные','notebook',1)")
+                    s.execute("PRAGMA user_version=3")
                 }
                 c.commit()
             } catch (e: Exception) { c.rollback(); throw e }
         }
     }
     // SQLite itself snapshots WAL-backed data. A failed backup aborts the migration.
-    private fun backupBeforeUpgrade(c:Connection) {
-        val backup=path.toAbsolutePath().resolveSibling("diary.pre-rc5-"+System.currentTimeMillis()+"-"+java.util.UUID.randomUUID().toString().take(8)+".db")
+    private fun backupBeforeUpgrade(c:Connection, version:Int) {
+        val backup=path.toAbsolutePath().resolveSibling((if (version == 1) "diary.pre-rc5-" else "diary.pre-0.2.3-")+System.currentTimeMillis()+"-"+java.util.UUID.randomUUID().toString().take(8)+".db")
         val temp=backup.resolveSibling(backup.fileName.toString()+".tmp")
         try {
             c.prepareStatement("VACUUM INTO ?").use{p->p.setString(1,temp.toString());p.execute()}
@@ -56,6 +61,78 @@ class DiaryStore(private val path: Path) {
     private fun connection(): Connection = DriverManager.getConnection("jdbc:sqlite:" + path.toAbsolutePath()).apply {
         createStatement().use { it.execute("PRAGMA busy_timeout=5000") }
     }
+    fun categories(): List<DiaryCategory> = connection().use { c ->
+        c.createStatement().use { statement ->
+            statement.executeQuery("SELECT id,title,color FROM task_categories WHERE hidden=0 ORDER BY position,id").use { rows ->
+                buildList {
+                    while (rows.next()) add(DiaryCategory(rows.getString(1), rows.getString(2), rows.getObject(3)?.let { rows.getInt(3) }))
+                }
+            }
+        }
+    }
+
+    fun saveCategory(category: DiaryCategory) {
+        val title = category.title.trim()
+        require(title.length in 1..40 && title.none { it.isISOControl() }) { "Введите название от 1 до 40 символов" }
+        require(category.color == null || category.color ushr 24 == 255) { "Цвет категории должен быть непрозрачным" }
+        require(category.builtIn || java.util.UUID.fromString(category.id).toString() == category.id)
+        connection().use { c ->
+            c.autoCommit = false
+            try {
+                c.createStatement().use { stmt ->
+                    stmt.executeQuery("SELECT id,title FROM task_categories").use { rows ->
+                        var otherCount = 0
+                        while (rows.next()) if (rows.getString(1) != category.id) {
+                            require(!rows.getString(2).equals(title, ignoreCase=true)) { "Такое название уже есть" }
+                            otherCount++
+                        }
+                        require(otherCount < 50) { "Можно создать до 50 категорий" }
+                    }
+                }
+                c.prepareStatement("""INSERT INTO task_categories(id,title,color,position)
+                    SELECT ?,?,?,COALESCE(MAX(position),-1)+1 FROM task_categories WHERE true
+                    ON CONFLICT(id) DO UPDATE SET title=excluded.title,color=excluded.color""").use { p ->
+                    p.setString(1, category.id)
+                    p.setString(2, title)
+                    p.setObject(3, category.color)
+                    p.executeUpdate()
+                }
+                c.commit()
+            } catch (e: Exception) { c.rollback(); throw e }
+        }
+    }
+
+    fun removeCategory(source: String, target: DiaryCategory) {
+        require(source != target.id && TaskCategory.entries.none { it.name == source })
+        connection().use { c ->
+            c.autoCommit = false
+            try {
+                c.prepareStatement("SELECT 1 FROM task_categories WHERE id=?").use { p ->
+                    p.setString(1, target.id)
+                    p.executeQuery().use { require(it.next()) { "Категория назначения не найдена" } }
+                }
+                c.prepareStatement("""UPDATE tasks SET payload=json_set(payload,'$.category',?,
+                    '$.customCategoryId',?,'$.updatedAtEpochMillis',?) WHERE json_extract(payload,'$.customCategoryId')=?""").use { p ->
+                    p.setString(1, if (target.builtIn) target.id else TaskCategory.PERSONAL.name)
+                    p.setString(2, target.id.takeUnless { target.builtIn })
+                    p.setLong(3, System.currentTimeMillis())
+                    p.setString(4, source)
+                    p.executeUpdate()
+                }
+                c.prepareStatement("DELETE FROM task_categories WHERE id=?").use { p ->
+                    p.setString(1, source)
+                    require(p.executeUpdate() == 1) { "Категория не найдена" }
+                }
+                c.createStatement().use { statement ->
+                    statement.executeUpdate("""WITH ordered AS MATERIALIZED
+                        (SELECT id, row_number() OVER (ORDER BY position,id)-1 AS rank FROM task_categories)
+                        UPDATE task_categories SET position=(SELECT rank FROM ordered WHERE ordered.id=task_categories.id)""")
+                }
+                c.commit()
+            } catch (e: Exception) { c.rollback(); throw e }
+        }
+    }
+
     fun tasks(): List<TaskEntity> = connection().use { c ->
         c.prepareStatement("SELECT payload FROM tasks ORDER BY day,id").use { p ->
             p.executeQuery().use { r -> buildList { while (r.next()) add(json.decodeFromString<TaskEntity>(r.getString(1))) } }

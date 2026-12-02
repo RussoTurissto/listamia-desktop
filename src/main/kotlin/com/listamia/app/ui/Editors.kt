@@ -97,6 +97,7 @@ private fun parseDay(s:String)=runCatching{LocalDate.parse(s.trim()).takeIf{it.y
 private object MaterialThemePlaceholder { val highlight=androidx.compose.ui.graphics.Color(0xFFDBC36A) }
 
 @Composable internal fun TaskEditorDialog(store:DiaryStore,day:LocalDate,original:TaskEntity?,height:Dp,onClose:()->Unit,onSaved:()->Unit) {
+    val categories = remember(store) { store.categories() }
     val seed=remember(original){original?:TaskEntity.create(day,"",TaskCategory.PERSONAL)}
     var draft by remember(seed){mutableStateOf(seed)}
     var panel by remember{mutableStateOf<String?>(null)}
@@ -120,7 +121,7 @@ private object MaterialThemePlaceholder { val highlight=androidx.compose.ui.grap
     if(panel==null&&!discard)AlertDialog(onDismissRequest={close()},title={Text(if(original==null)"Новая задача"else"Редактирование задачи")},
         text={Column(Modifier.heightIn(max=height).verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(6.dp)){
             OutlinedTextField(draft.title,{draft=draft.copy(title=it.take(500))},label={Text("Название задачи *")},modifier=Modifier.fillMaxWidth(),singleLine=true,enabled=!busy)
-            FieldRow("Категория",if(draft.category==TaskCategory.WORK)"Работа"else"Личные"){if(!busy)panel="category"}
+            FieldRow("Категория",categories.find { it.id == draft.categoryKey() }?.title ?: draft.categoryKey()){if(!busy)panel="category"}
             FieldRow("Дата начала",LocalDate.ofEpochDay(draft.dateEpochDay).label()){if(!busy)panel="startDate"}
             FieldRow("Дата окончания",if(draft.durationDays==0)"В тот же день"else LocalDate.ofEpochDay(draft.endDay()).label()){if(!busy)panel="endDate"}
             FieldRow("Время начала",EditorRules.display(draft.startMinute)){if(!busy)panel="startTime"}
@@ -136,7 +137,16 @@ private object MaterialThemePlaceholder { val highlight=androidx.compose.ui.grap
         }},confirmButton={Button(onClick={save()},enabled=!busy&&!attachments.busy,modifier=Modifier.width(110.dp)){Text("Сохранить")}},
         dismissButton={OutlinedButton(onClick={close()},enabled=!busy,modifier=Modifier.width(110.dp)){Text("Отмена")}})
     when(panel){
-        "category"->AlertDialog(onDismissRequest={panel=null},title={Text("Категория")},text={Column{TaskCategory.entries.forEach{v->Row(Modifier.fillMaxWidth().clickable{draft=draft.copy(category=v,customCategoryId=null);panel=null},verticalAlignment=Alignment.CenterVertically){RadioButton(v==draft.category,{draft=draft.copy(category=v,customCategoryId=null);panel=null});Text(if(v==TaskCategory.WORK)"Работа"else"Личные")}}}},confirmButton={TextButton(onClick={panel=null}){Text("Назад")}})
+        "category" -> AlertDialog(onDismissRequest={panel=null}, title={Text("Категория")},
+            text={Column(Modifier.heightIn(max=height).verticalScroll(rememberScrollState())) {
+                categories.forEach { item ->
+                    TextButton(onClick={
+                        draft = draft.copy(category=TaskCategory.entries.find { it.name == item.id } ?: TaskCategory.PERSONAL,
+                            customCategoryId=item.id.takeUnless { item.builtIn })
+                        panel=null
+                    }) { Text(item.title) }
+                }
+            }}, confirmButton={TextButton(onClick={panel=null}) { Text("Назад") }})
         "startDate","endDate"->DateEditor(if(panel=="startDate")LocalDate.ofEpochDay(draft.dateEpochDay)else LocalDate.ofEpochDay(draft.endDay()),{panel=null}){value->
             if(panel=="startDate")draft=draft.copy(dateEpochDay=value.toEpochDay()) else {
                 val duration=value.toEpochDay()-draft.dateEpochDay

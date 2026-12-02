@@ -171,7 +171,7 @@ try {
     $launcherHash = (Get-FileHash -LiteralPath $launcher[0].FullName -Algorithm SHA256).Hash
     $dest = Join-Path $temp 'installer'
     New-Item -ItemType Directory -Path $dest | Out-Null
-    Invoke-Bounded -program (Join-Path $env:JAVA_HOME 'bin\jpackage.exe') -arguments @('--type','exe','--name','Listamia','--app-image',$image,'--dest',$dest,'--app-version','0.2.2','--icon',(Resolve-Path 'assets/listamia.ico').Path,'--vendor','Listamia','--description','Listamia personal diary','--win-menu','--win-menu-group','Listamia','--win-shortcut','--win-per-user-install','--win-dir-chooser','--win-upgrade-uuid','a9152aa0-5878-47d1-9799-72c1c06ff90a') -seconds 480 -stage 'Package signed app image'
+    Invoke-Bounded -program $pwsh -arguments @('-NoProfile','-NonInteractive','-File',(Resolve-Path 'scripts/package-windows.ps1').Path,'-Image',$image,'-Destination',$dest,'-Work',(Join-Path $temp 'wix')) -seconds 480 -stage 'Package signed app image'
     if ((Get-FileHash -LiteralPath $launcher[0].FullName -Algorithm SHA256).Hash -ne $launcherHash) { throw 'Packaging modified the signed launcher' }
     AssertSignature $launcher[0].FullName
     $installers = @(Get-ChildItem -LiteralPath $dest -Filter *.exe -File)

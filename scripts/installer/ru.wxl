@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<WixLocalization Culture="ru-ru" xmlns="http://schemas.microsoft.com/wix/2006/localization" Codepage="1251">
+  <String Id="Diary.MainFeatureTitle">Ежедневник Листамия</String>
+  <String Id="Diary.message.install.dir.exist">Папка [INSTALLDIR] уже существует. Продолжить установку?</String>
+  <String Id="Diary.DowngradeErrorMessage">Уже установлена более новая версия Листамии.</String>
+  <String Id="Diary.DisallowUpgradeErrorMessage">Обновить установленную версию не удалось.</String>
+</WixLocalization>
