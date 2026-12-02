@@ -69,7 +69,8 @@ internal fun headingColorLabel(color:Int?):String = headingPalette.firstOrNull {
 internal data class Appearance(val paper:Paper=Paper.LINED,val ink:Ink=Ink.DEFAULT,
     val handwriting:Boolean=false,val headingHandwriting:Boolean=false,val texture:Boolean=true,val dark:Boolean=false,
     val headingColorMode:HeadingColorMode=HeadingColorMode.UNIFORM,val headingColor:Int?=null,
-    val priorityColor:Int?=null,val workColor:Int?=null,val personalColor:Int?=null,val notesColor:Int?=null) {
+    val priorityColor:Int?=null,val workColor:Int?=null,val personalColor:Int?=null,val notesColor:Int?=null,
+    val header:DiaryHeader=DiaryHeader.NONE, val headerHeight:HeaderHeight=HeaderHeight.COMPACT) {
     fun sectionColor(section:HeadingSection):Int? = when(section) {
         HeadingSection.PRIORITY -> priorityColor; HeadingSection.WORK -> workColor
         HeadingSection.PERSONAL -> personalColor; HeadingSection.NOTES -> notesColor
@@ -86,7 +87,7 @@ internal data class Appearance(val paper:Paper=Paper.LINED,val ink:Ink=Ink.DEFAU
     // Keep the six original fields; new fields are optional when reading old preferences.
     fun encode()=listOf(paper.name,ink.name,handwriting,headingHandwriting,texture,dark,headingColorMode.name,
         headingColor?.let(::colorHex) ?: "-",priorityColor?.let(::colorHex) ?: "-",
-        workColor?.let(::colorHex) ?: "-",personalColor?.let(::colorHex) ?: "-",notesColor?.let(::colorHex) ?: "-").joinToString("|")
+        workColor?.let(::colorHex) ?: "-",personalColor?.let(::colorHex) ?: "-",notesColor?.let(::colorHex) ?: "-",header.name,headerHeight.name).joinToString("|")
     companion object {
         fun decode(raw:String?,dark:Boolean=false):Appearance {
             val p=raw?.split('|') ?: return Appearance(dark=dark)
@@ -95,7 +96,9 @@ internal data class Appearance(val paper:Paper=Paper.LINED,val ink:Ink=Ink.DEFAU
             val mode=HeadingColorMode.entries.firstOrNull{it.name==p.getOrNull(6)} ?: HeadingColorMode.UNIFORM
             fun color(index:Int)=p.getOrNull(index)?.let(::parseHeadingHex)
             return original.copy(headingColorMode=mode,headingColor=color(7),priorityColor=color(8),
-                workColor=color(9),personalColor=color(10),notesColor=color(11))
+                workColor=color(9),personalColor=color(10),notesColor=color(11),
+                header=DiaryHeader.entries.find { it.name==p.getOrNull(12) } ?: DiaryHeader.NONE,
+                headerHeight=HeaderHeight.entries.find { it.name==p.getOrNull(13) } ?: HeaderHeight.COMPACT)
         }
         fun read(store:DiaryStore)=decode(store.preference("appearance.v1"),store.preference("theme")=="DARK")
     }
@@ -145,34 +148,42 @@ internal val LocalGrid=staticCompositionLocalOf { PaperGrid(30,6,30) }
 @Composable internal fun Modifier.sheet(scroll:ScrollState):Modifier {
     val a=LocalAppearance.current;val grid=LocalGrid.current
     val paper=Color(if(a.dark)a.paper.dark else a.paper.light);val ink=inkColor()
-    val fibers = remember(a.paper,a.texture) {
-        val random=Random(407+a.paper.ordinal)
-        if(a.texture) Array(500){FloatArray(4){random.nextFloat()}} else emptyArray<FloatArray>()
+    val density = LocalDensity.current
+    val textureBrush = remember(a.paper,a.texture,ink,density) {
+        if (!a.texture) null else with(density) {
+            val side=256.dp.roundToPx().coerceAtLeast(1)
+            val tile=ImageBitmap(side,side)
+            val canvas=Canvas(tile)
+            val paint=Paint().apply { strokeWidth=.55.dp.toPx() }
+            val random=Random(407+a.paper.ordinal)
+            repeat(48) {
+                val start=Offset(random.nextFloat()*side,random.nextFloat()*side)
+                paint.color=ink.copy(alpha=.025f+.022f*random.nextFloat())
+                canvas.drawLine(start,start+Offset((random.nextFloat()-.5f)*5.dp.toPx(),.45.dp.toPx()),paint)
+            }
+            ShaderBrush(ImageShader(tile,TileMode.Repeated,TileMode.Repeated))
+        }
     }
-    // Cache the modifier across unrelated recompositions. Only size changes
-    // rebuild the geometry; scrolling changes the phase in the draw pass.
-    return then(remember(a,grid,scroll,paper,ink,fibers) { Modifier.drawWithCache {
+    val dotBrush = remember(a.paper,grid.pitch,ink,density) {
+        if(a.paper!=Paper.DOTS) null else {
+            val side=grid.pitch.coerceAtLeast(1)
+            val tile=ImageBitmap(side,side)
+            val paint=Paint().apply {color=ink.copy(alpha=.19f)}
+            Canvas(tile).drawCircle(Offset(side/2f,side/2f),with(density){.65.dp.toPx()},paint)
+            ShaderBrush(ImageShader(tile,TileMode.Repeated,TileMode.Repeated))
+        }
+    }
+    return then(remember(a,grid,scroll,paper,ink,textureBrush,dotBrush) { Modifier.drawWithCache {
         val w=size.width;val h=size.height
         val step=grid.pitch.toFloat().coerceAtLeast(1f)
         val left=24.dp.toPx();val right=w-8.dp.toPx()
-        val fiberDx=5.dp.toPx();val fiberDy=.45.dp.toPx()
-        val fiberWidth=.55.dp.toPx();val ruleWidth=.65.dp.toPx()
-        // Batch hundreds of tiny fibers into sixteen paths with near-identical opacity.
-        val fiberPaths=Array(16){Path()}
-        fibers.forEach { f ->
-            val x=f[0]*w;val y=f[1]*h
-            fiberPaths[(f[2]*16).toInt().coerceIn(0,15)].apply {
-                moveTo(x,y);lineTo(x+(f[3]-.5f)*fiberDx,y+fiberDy)
-            }
-        }
+        val ruleWidth=.65.dp.toPx()
         val rule=ink.copy(alpha=.19f)
         val horizontal=Path();val vertical=Path()
-        val dots=mutableListOf<Offset>()
-        if(a.paper !in setOf(Paper.PLAIN,Paper.BOTANICAL)&&right>left){
+        if(a.paper !in setOf(Paper.PLAIN,Paper.BOTANICAL,Paper.DOTS)&&right>left){
             var y=0f
             while(y<h){
-                if(a.paper==Paper.DOTS){var x=left;while(x<right){dots.add(Offset(x,y));x+=step}}
-                else {horizontal.moveTo(left,y);horizontal.lineTo(right,y)}
+                horizontal.moveTo(left,y);horizontal.lineTo(right,y)
                 y+=step
             }
             if(a.paper==Paper.GRID){var x=left;while(x<right){vertical.moveTo(x,0f);vertical.lineTo(x,h);x+=step}}
@@ -180,7 +191,7 @@ internal val LocalGrid=staticCompositionLocalOf { PaperGrid(30,6,30) }
         val vintage=if(a.paper==Paper.VINTAGE)Brush.radialGradient(listOf(Color.Transparent,Color(0xFF806D55).copy(alpha=.17f)),radius=maxOf(w,h).coerceAtLeast(1f)*.65f) else null
         onDrawBehind {
             drawRect(paper)
-            if(a.texture)fiberPaths.forEachIndexed{index,path->drawPath(path,ink.copy(alpha=.025f+.022f*(index+.5f)/16f),style=Stroke(fiberWidth))}
+            textureBrush?.let { drawRect(it) }
             vintage?.let { drawRect(it) }
             if(a.paper in setOf(Paper.MARGIN,Paper.PARCHMENT))drawLine(Color(0xFFBA6470).copy(alpha=.55f),Offset(18.dp.toPx(),0f),Offset(18.dp.toPx(),h),1.dp.toPx())
             if(a.paper==Paper.SPIRAL){var y=26.dp.toPx();while(y<h){drawCircle(ink.copy(alpha=.4f),4.dp.toPx(),Offset(8.dp.toPx(),y));drawOval(ink.copy(alpha=.5f),Offset(0f,y-4.dp.toPx()),Size(15.dp.toPx(),8.dp.toPx()),style=Stroke(2.dp.toPx()));y+=30.dp.toPx()}}
@@ -189,8 +200,13 @@ internal val LocalGrid=staticCompositionLocalOf { PaperGrid(30,6,30) }
                 val phase=((step-grid.inset-scroll.value)%step+step)%step
                 clipRect {
                     translate(top=phase) {
-                        if(a.paper==Paper.DOTS)drawPoints(dots,PointMode.Points,rule,strokeWidth=ruleWidth*2,cap=StrokeCap.Round)
-                        else drawPath(horizontal,rule,style=Stroke(ruleWidth))
+                        if(dotBrush!=null) {
+                            clipRect(left=left-ruleWidth,right=right) {
+                                translate(left=left-step/2,top=-step/2) {
+                                    drawRect(dotBrush,topLeft=Offset.Zero,size=Size((right-left+step).coerceAtLeast(0f),h+step))
+                                }
+                            }
+                        } else drawPath(horizontal,rule,style=Stroke(ruleWidth))
                     }
                 }
                 if(a.paper==Paper.GRID)drawPath(vertical,rule,style=Stroke(ruleWidth))
@@ -297,17 +313,21 @@ internal fun annotated(value:String,highlight:Color=Color(0xFFDBC36A)):Annotated
     OutlinedButton(onClick={parsed?.let{onSelect(it)}},enabled=parsed!=null,modifier=Modifier.fillMaxWidth()){Text("Применить цвет")}
 }
 @Composable internal fun SettingsDialog(a:Appearance,onChange:(Appearance)->Unit,height:Dp,onUpdates:()->Unit,
-    onDevices:()->Unit,onClose:()->Unit,version:String) {
+    onDevices:()->Unit,onClose:()->Unit,version:String,store:DiaryStore,
+    categories:List<com.listamia.app.data.DiaryCategory>,onCategoriesChanged:()->Unit) {
     var section by remember { mutableStateOf("") }
     var colorTarget by remember { mutableStateOf<String?>(null) }
     fun back() { if(colorTarget!=null)colorTarget=null else if(section.isEmpty())onClose()else section="" }
     val target=colorTarget
     val targetSection=HeadingSection.entries.firstOrNull{it.name==target}
-    val options=listOf("Бумага и блокнот","Шрифты записей","Шрифты заголовков","Цвет чернил","Цвет заголовков","Тема приложения","Устройства","Обновления")
+    val options=listOf("Бумага и блокнот","Шрифты записей","Шрифты заголовков","Цвет чернил","Цвет заголовков","Тема приложения","Верхняя заставка","Категории задач","Запуск приложения","Устройства","Обновления")
     AlertDialog(onDismissRequest=::back,title={Text(if(target!=null)targetSection?.label ?: "Общий цвет" else section.ifEmpty{"Настройки"})},
         text={val menuScroll=key(section,target){rememberScrollState()};Column(Modifier.fillMaxWidth().heightIn(max=height).verticalScroll(menuScroll),verticalArrangement=Arrangement.spacedBy(8.dp)){
             when(section) {
                 ""->{options.forEach{label->OutlinedButton(onClick={when(label){"Обновления"->{onClose();onUpdates()};"Устройства"->{onClose();onDevices()};else->section=label}},modifier=Modifier.fillMaxWidth()){Text(label)}};Text("Windows · "+version)}
+                "Верхняя заставка" -> HeaderSettings(a,onChange)
+                "Категории задач" -> CategorySettings(store,categories,onCategoriesChanged)
+                "Запуск приложения" -> StartupSettings()
                 "Бумага и блокнот"->{Paper.entries.forEach{paper->Row(Modifier.fillMaxWidth().clickable{onChange(a.copy(paper=paper))}){RadioButton(a.paper==paper,{onChange(a.copy(paper=paper))});Text(paper.label,Modifier.padding(top=12.dp))}};Row{Checkbox(a.texture,{onChange(a.copy(texture=it))});Text("Текстура бумаги",Modifier.padding(top=12.dp))};AppearancePreview(a)}
                 "Шрифты записей","Шрифты заголовков"->{val heading=section=="Шрифты заголовков";val hand=if(heading)a.headingHandwriting else a.handwriting
                     listOf(false,true).forEach{h->Row(Modifier.fillMaxWidth().clickable{onChange(if(heading)a.copy(headingHandwriting=h)else a.copy(handwriting=h))}){RadioButton(hand==h,{onChange(if(heading)a.copy(headingHandwriting=h)else a.copy(handwriting=h))});Text(if(h)"Рукописный"else"Печатный",Modifier.padding(top=12.dp),fontFamily=if(h)Handwriting else FontFamily.Default,fontSize=20.sp,fontWeight=if(heading)FontWeight.Bold else FontWeight.Normal)}};AppearancePreview(a)}

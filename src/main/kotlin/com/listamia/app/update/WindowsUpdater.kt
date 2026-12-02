@@ -15,8 +15,8 @@ import java.util.Base64
 import java.util.concurrent.TimeUnit
 
 object UpdateVersion {
-    const val DISPLAY = "0.2.2"
-    const val INSTALLER = "0.2.2"
+    const val DISPLAY = "0.2.3"
+    const val INSTALLER = "0.2.3"
 }
 
 internal data class Version(val major: Int, val minor: Int, val patch: Int, val rc: Int?) : Comparable<Version> {

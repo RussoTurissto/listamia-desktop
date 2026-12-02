@@ -10,7 +10,7 @@ permissions:
 jobs:
   windows:
     runs-on: windows-2022
-    timeout-minutes: 35
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-java@v4
@@ -49,11 +49,12 @@ jobs:
             if ($process.ExitCode -ne 0 -or $lines.Count -lt 7 -or $lines[-1] -ne 'PASS') { throw 'Resize smoke failed' }
             if (@($lines | Where-Object { $_ -like 'Resize smoke:*' }).Count -ne 5) { throw 'Incomplete resize report' }
             if (@($lines | Where-Object { $_ -like 'Appearance smoke:*' }).Count -ne 20) { throw 'Incomplete appearance report' }
+            if (@($lines | Where-Object { $_ -like 'Header smoke:*' }).Count -ne 10) { throw 'Incomplete header checks' }
             if (@($lines | Where-Object { $_ -like 'Locale smoke:*' }).Count -ne 1) { throw 'Missing Russian locale check' }
             if (@($lines | Where-Object { $_ -like 'Camera enumeration:*' }).Count -ne 1) { throw 'Missing camera enumeration check' }
             if (@($lines | Where-Object { $_ -like 'Display refresh:*' }).Count -ne 1) { throw 'Missing display refresh report' }
             if (-not ($lines -like 'Pointer smoke skipped:*')) {
-              if (@($lines | Where-Object { $_ -like 'Pointer drag:*' }).Count -ne 1 -or @($lines | Where-Object { $_ -like 'Pointer double click:*' }).Count -ne 1) { throw 'Missing actual pointer checks' }
+              if (@($lines | Where-Object { $_ -like 'Pointer resize:*' }).Count -ne 1 -or @($lines | Where-Object { $_ -like 'Pointer drag:*' }).Count -ne 1 -or @($lines | Where-Object { $_ -like 'Pointer double click:*' }).Count -ne 1) { throw 'Missing actual pointer checks' }
             }
           } finally {
             if (-not $process.HasExited) {
@@ -75,12 +76,22 @@ jobs:
       - name: Check signing script syntax
         shell: pwsh
         run: |
-          foreach ($script in @('scripts/new-windows-certificate.ps1','scripts/sign-windows.ps1','src/main/resources/media/camera.ps1')) {
+          foreach ($script in @('scripts/new-windows-certificate.ps1','scripts/sign-windows.ps1','scripts/package-windows.ps1','scripts/test-upgrade.ps1','src/main/resources/media/camera.ps1')) {
             $tokens = $null
             $errors = $null
             [void][System.Management.Automation.Language.Parser]::ParseFile((Resolve-Path $script).Path,[ref]$tokens,[ref]$errors)
             if ($errors.Count -gt 0) { $errors | Out-String | Write-Host; throw "Script syntax invalid: $script" }
           }
+      - name: Exercise Windows installer upgrade on disposable runner
+        if: github.ref != 'refs/heads/main' || github.event_name == 'pull_request'
+        shell: pwsh
+        run: |
+          $image = Get-ChildItem build/compose/binaries/main/app -Recurse -Filter Listamia.exe | Select-Object -First 1
+          $dest = Join-Path $env:RUNNER_TEMP 'candidate-installer'
+          ./scripts/package-windows.ps1 -Image $image.Directory.FullName -Work "$env:RUNNER_TEMP/candidate-wix" -Destination $dest
+          $installer = @(Get-ChildItem $dest -Filter *.exe)
+          if ($installer.Count -ne 1) { throw 'Expected one installer' }
+          ./scripts/test-upgrade.ps1 -Installer $installer[0].FullName
       - name: Sign launcher and package signed Windows installer
         timeout-minutes: 25
         if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
@@ -90,10 +101,14 @@ jobs:
           LISTAMIA_WINDOWS_PFX_PASSWORD: ${{ secrets.LISTAMIA_WINDOWS_PFX_PASSWORD }}
           LISTAMIA_WINDOWS_CERT_SHA256: ${{ secrets.LISTAMIA_WINDOWS_CERT_SHA256 }}
         run: pwsh -NoLogo -NoProfile -NonInteractive -File ./scripts/sign-windows.ps1
+      - name: Verify upgrade using the signed release installer
+        if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+        shell: pwsh
+        run: ./scripts/test-upgrade.ps1 -Installer (Resolve-Path dist/Listamia.exe)
       - uses: actions/upload-artifact@v4
         if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
         with:
-          name: listamia-windows-0.2.2-signed
+          name: listamia-windows-0.2.3-signed
           path: dist/
           if-no-files-found: error
           retention-days: 30
@@ -106,14 +121,14 @@ jobs:
 
   publish:
     needs: windows
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && github.event.head_commit.message == 'Release Windows 0.2.2 Stable'
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && github.event.head_commit.message == 'Release Windows 0.2.3 Stable'
     runs-on: ubuntu-latest
     permissions:
       contents: write
     steps:
       - uses: actions/download-artifact@v4
         with:
-          name: listamia-windows-0.2.2-signed
+          name: listamia-windows-0.2.3-signed
           path: dist
       - name: Publish verified Windows installer
         working-directory: dist
@@ -124,9 +139,9 @@ jobs:
           set -euo pipefail
           sha256sum --check SHA256SUMS.txt
           digest=$(sha256sum Listamia.exe | cut -d' ' -f1)
-          printf '%s\n' 'Листамия 0.2.2 для Windows. Новая скруглённая иконка с оригинальным знаком Android. Настройки цвета заголовков: единый, по значимости и индивидуальный, палитра и собственный HEX-цвет. Сохранены исправления окна, плавности, трея и напоминаний.' '' '<!-- Listamia-Windows-InstallerVersion: 0.2.2 -->' > notes.txt
-          gh release create v0.2.2 Listamia.exe SHA256SUMS.txt Listamia.cer --draft --target "$GITHUB_SHA" --title 'Листамия 0.2.2 для Windows' --notes-file notes.txt
-          id=$(gh release view v0.2.2 --json databaseId --jq .databaseId)
+          printf '%s\n' 'Листамия 0.2.3 для Windows. Управление окном Windows, верхние заставки ежедневника, пользовательские категории и настройки запуска.' '' '<!-- Listamia-Windows-InstallerVersion: 0.2.3 -->' > notes.txt
+          gh release create v0.2.3 Listamia.exe SHA256SUMS.txt Listamia.cer --draft --target "$GITHUB_SHA" --title 'Листамия 0.2.3 для Windows' --notes-file notes.txt
+          id=$(gh release view v0.2.3 --json databaseId --jq .databaseId)
           uploaded=$(gh api "repos/$GH_REPO/releases/$id/assets" --jq '.[] | select(.name=="Listamia.exe" and .state=="uploaded") | .digest')
           test "$uploaded" = "sha256:$digest"
-          gh release edit v0.2.2 --draft=false --latest
+          gh release edit v0.2.3 --draft=false --latest

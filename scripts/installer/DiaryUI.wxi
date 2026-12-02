@@ -1,0 +1,98 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Include xmlns="http://schemas.microsoft.com/wix/2006/wi">
+  <Property Id="OLDSTART"><RegistrySearch Id="ReadStart" Root="HKCU" Key="Software\Microsoft\Windows\CurrentVersion\Run" Name="Listamia" Type="raw"/></Property>
+  <Property Id="OLDLOCATION"><RegistrySearch Id="ReadLocation" Root="HKCU" Key="Software\Microsoft\Windows\CurrentVersion\Uninstall\[JP_UPGRADABLE_FOUND]" Name="InstallLocation" Type="raw" Win64="yes"/>
+    <RegistrySearch Id="ReadMachineLocation" Root="HKLM" Key="Software\Microsoft\Windows\CurrentVersion\Uninstall\[JP_UPGRADABLE_FOUND]" Name="InstallLocation" Type="raw" Win64="yes"/></Property>
+  <SetProperty Id="INSTALLDIR" Value="[OLDLOCATION]" After="AppSearch" Sequence="first">OLDLOCATION AND NOT INSTALLDIR</SetProperty>
+  <SetProperty Id="AUTOSTART" Value="1" After="AppSearch" Sequence="first">OLDSTART AND NOT Installed</SetProperty>
+  <Property Id="AUTOSTART" Secure="yes"/>
+  <Property Id="STARTAPP" Value="1"/>
+  <CustomAction Id="SetLaunchPath" Property="WixShellExecTarget" Value="[INSTALLDIR]Listamia.exe"/>
+  <CustomAction Id="LaunchDiary" BinaryKey="WixCA" DllEntry="WixShellExec" Impersonate="yes" Return="ignore"/>
+  <DirectoryRef Id="INSTALLDIR">
+    <Component Id="DiaryStartup" Guid="{289CE480-6E2C-43E0-A743-8F38EEC15CD4}">
+      <Condition>AUTOSTART</Condition>
+      <RegistryValue Root="HKCU" Key="Software\Microsoft\Windows\CurrentVersion\Run" Name="Listamia" Type="string" Value="&quot;[INSTALLDIR]Listamia.exe&quot; --startup[TRAYARG]" KeyPath="yes"/>
+    </Component>
+
+  </DirectoryRef>
+  <CustomAction Id="RemoveDiaryStartup" Directory="INSTALLDIR" ExeCommand="&quot;[System64Folder]reg.exe&quot; delete HKCU\Software\Microsoft\Windows\CurrentVersion\Run /v Listamia /f" Execute="deferred" Impersonate="yes" Return="ignore"/>
+  <!-- Copy legacy data outside the installation tree before the old MSI can remove it. -->
+  <Binary Id="DiaryProfileMigration" SourceFile="__DIARY_PRESERVE_EXE__"/>
+  <CustomAction Id="PreserveDiaryData" BinaryKey="DiaryProfileMigration"
+    ExeCommand="&quot;[LocalAppDataFolder].&quot; &quot;[INSTALLDIR].&quot;"
+    Execute="immediate" Return="check"/>
+  <InstallExecuteSequence>
+    <Custom Action="PreserveDiaryData" Before="RemoveExistingProducts">NOT Installed AND NOT REMOVE</Custom>
+    <Custom Action="RemoveDiaryStartup" Before="RemoveFiles">REMOVE="ALL" AND NOT UPGRADINGPRODUCTCODE</Custom>
+  </InstallExecuteSequence>
+  <SetProperty Id="TRAYARG" Value=" --tray" After="AppSearch" Sequence="first">OLDSTART &gt;&lt; "--tray"</SetProperty>
+  <Binary Id="DiaryLogo" SourceFile="$(var.JpConfigDir)/diary-logo.bmp"/>
+  <UIRef Id="WixUI_Common"/>
+  <UI>
+    <DialogRef Id="FilesInUse"/>
+    <DialogRef Id="MsiRMFilesInUse"/>
+    <DialogRef Id="ErrorDlg"/>
+    <TextStyle Id="WixUI_Font_Title" FaceName="Segoe UI" Size="10" Bold="yes"/>
+    <TextStyle Id="DiaryText" FaceName="Segoe UI" Size="9"/>
+    <TextStyle Id="DiaryTitle" FaceName="Segoe UI" Size="15" Bold="yes" Green="100" Red="60" Blue="68"/>
+    <Property Id="DefaultUIFont" Value="DiaryText"/>
+    <Dialog Id="DiarySetup" Width="305" Height="196" Title="Установка Листамии">
+      <Control Id="Logo" Type="Bitmap" X="12" Y="10" Width="32" Height="32" Text="DiaryLogo" FixedSize="no"/>
+      <Control Id="Title" Type="Text" X="51" Y="13" Width="232" Height="22" Text="{\DiaryTitle}Листамия"/>
+      <Control Id="Version" Type="Text" X="52" Y="35" Width="240" Height="12" Text="Ежедневник для Windows · [ProductVersion]"/>
+      <Control Id="New" Type="Text" X="14" Y="58" Width="271" Height="14" Text="Выберите папку установки">
+        <Condition Action="hide">JP_UPGRADABLE_FOUND</Condition>
+      </Control>
+      <Control Id="Upgrade" Type="Text" X="14" Y="58" Width="278" Height="14" Text="Найдена предыдущая версия. Папка обновления">
+        <Condition Action="hide">NOT JP_UPGRADABLE_FOUND</Condition>
+      </Control>
+      <Control Id="Path" Type="PathEdit" X="14" Y="76" Width="276" Height="17" Property="INSTALLDIR"/>
+      <Control Id="Shortcut" Type="CheckBox" X="14" Y="106" Width="274" Height="14" Property="JP_INSTALL_DESKTOP_SHORTCUT" CheckBoxValue="1" Text="Создать ярлык на рабочем столе"/>
+      <Control Id="Startup" Type="CheckBox" X="14" Y="127" Width="274" Height="14" Property="AUTOSTART" CheckBoxValue="1" Text="Запускать вместе с Windows"/>
+      <Control Id="Install" Type="PushButton" X="128" Y="164" Width="78" Height="20" Default="yes" Text="Установить">
+        <Publish Event="SetTargetPath" Value="INSTALLDIR" Order="1">1</Publish>
+        <Publish Event="EndDialog" Value="Return" Order="2">1</Publish>
+      </Control>
+      <Control Id="Cancel" Type="PushButton" X="213" Y="164" Width="78" Height="20" Cancel="yes" Text="Отмена">
+        <Publish Event="EndDialog" Value="Exit">1</Publish>
+      </Control>
+    </Dialog>
+    <Dialog Id="DiaryProgress" Width="305" Height="99" Modeless="yes" Title="Установка Листамии">
+      <Control Id="Status" Type="Text" TabSkip="no" X="15" Y="21" Width="275" Height="23" Text="{\DiaryTitle}Устанавливаем Листамию"/>
+      <Control Id="Progress" Type="ProgressBar" X="15" Y="58" Width="275" Height="14" ProgressBlocks="yes">
+        <Subscribe Event="SetProgress" Attribute="Progress"/>
+      </Control>
+    </Dialog>
+    <Dialog Id="DiaryDone" Width="305" Height="125" Title="Листамия">
+      <Control Id="Title" Type="Text" X="15" Y="14" Width="275" Height="22" Text="{\DiaryTitle}Установка завершена"/>
+      <Control Id="Launch" Type="CheckBox" X="15" Y="50" Width="274" Height="14" Property="STARTAPP" CheckBoxValue="1" Text="Открыть Листамию"/>
+      <Control Id="Finish" Type="PushButton" X="213" Y="90" Width="78" Height="20" Default="yes" Cancel="yes" Text="Готово">
+        <Publish Event="DoAction" Value="SetLaunchPath" Order="1">STARTAPP AND NOT REMOVE</Publish>
+        <Publish Event="DoAction" Value="LaunchDiary" Order="2">STARTAPP AND NOT REMOVE</Publish>
+        <Publish Event="EndDialog" Value="Return" Order="3">1</Publish>
+      </Control>
+    </Dialog>
+    <Dialog Id="DiaryFailed" Width="305" Height="117" Title="Листамия">
+      <Control Id="Message" Type="Text" X="15" Y="15" Width="275" Height="55" Text="Не удалось завершить установку. Закройте Листамию, проверьте свободное место и права на выбранную папку, затем повторите попытку."/>
+      <Control Id="Close" Type="PushButton" X="213" Y="81" Width="78" Height="20" Default="yes" Cancel="yes" Text="Закрыть"><Publish Event="EndDialog" Value="Return">1</Publish></Control>
+    </Dialog>
+    <Dialog Id="DiaryCancelled" Width="305" Height="98" Title="Листамия">
+      <Control Id="Message" Type="Text" X="15" Y="16" Width="275" Height="35" Text="Установка отменена."/>
+      <Control Id="Close" Type="PushButton" X="213" Y="63" Width="78" Height="20" Default="yes" Cancel="yes" Text="Закрыть"><Publish Event="EndDialog" Value="Return">1</Publish></Control>
+    </Dialog>
+    <AdminUISequence>
+      <Show Dialog="DiaryFailed" OnExit="error">1</Show>
+      <Show Dialog="DiaryCancelled" OnExit="cancel">1</Show>
+      <Show Dialog="DiaryDone" OnExit="success">1</Show>
+    </AdminUISequence>
+    <InstallUISequence>
+      <Show Dialog="DiaryCancelled" OnExit="cancel">1</Show>
+      <FindRelatedProducts Before="AppSearch"/>
+      <Show Dialog="DiarySetup" Before="DiaryProgress">NOT Installed AND NOT REMOVE</Show>
+      <Show Dialog="DiaryProgress" Before="ExecuteAction">NOT REMOVE</Show>
+      <Show Dialog="DiaryDone" OnExit="success">NOT REMOVE</Show>
+      <Show Dialog="DiaryFailed" OnExit="error">1</Show>
+    </InstallUISequence>
+  </UI>
+</Include>

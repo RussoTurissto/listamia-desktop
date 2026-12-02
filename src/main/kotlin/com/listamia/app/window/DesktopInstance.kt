@@ -35,14 +35,14 @@ internal class DesktopInstance private constructor(
     }
 
     companion object {
-        fun acquireOrShow(directory: Path): DesktopInstance? {
+        fun acquireOrShow(directory: Path, showExisting: Boolean = true): DesktopInstance? {
             Files.createDirectories(directory)
             val channel = FileChannel.open(directory.resolve("instance.lock"), CREATE, WRITE)
             try {
                 val lock = channel.tryLock()
                 if (lock != null) return DesktopInstance(directory, channel, lock)
                 // Concurrent shortcuts may share one pending request.
-                try { Files.createFile(directory.resolve("show-window.request")) }
+                try { if (showExisting) Files.createFile(directory.resolve("show-window.request")) }
                 catch (_: java.nio.file.FileAlreadyExistsException) { }
                 channel.close()
                 return null

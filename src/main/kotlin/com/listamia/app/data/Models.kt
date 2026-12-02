@@ -52,3 +52,7 @@ data class DailyNoteEntity(val dateEpochDay: Long, val content: String = "", val
 @Serializable
 data class AttachmentEntity(val id: String, val owner: String, val name: String, val mime: String,
                             val bytes: Long, val addedAt: Long)
+
+data class DiaryCategory(val id: String, val title: String, val color: Int?) {
+    val builtIn get() = TaskCategory.entries.any { it.name == id }
+}
