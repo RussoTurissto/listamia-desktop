@@ -16,6 +16,7 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
@@ -43,7 +44,7 @@ internal fun DiaryDialog(
 ) {
     val bounds=dialogBounds(LocalDiaryDialogSize.current)
     BasicAlertDialog(onDismissRequest=onDismissRequest,modifier=Modifier.width(bounds.width)) {
-        Surface(modifier=Modifier.fillMaxWidth().heightIn(max=bounds.height),
+        Surface(modifier=Modifier.fillMaxWidth().heightIn(max=bounds.height).testTag("diary-dialog"),
             shape=RoundedCornerShape(18.dp),color=MaterialTheme.colorScheme.surface,
             contentColor=MaterialTheme.colorScheme.onSurface,tonalElevation=2.dp) {
             Column(Modifier.padding(16.dp),verticalArrangement=Arrangement.spacedBy(10.dp)) {
@@ -79,7 +80,7 @@ internal fun <T> DiaryDropdown(selected:T,options:List<T>,label:(T)->String,onSe
     val arrowColor=MaterialTheme.colorScheme.primary
     Box(Modifier.fillMaxWidth()) {
         OutlinedButton(onClick={expanded=!expanded},enabled=options.isNotEmpty(),
-            modifier=Modifier.fillMaxWidth().onSizeChanged { anchorWidth=it.width }
+            modifier=Modifier.fillMaxWidth().testTag("diary-dropdown").onSizeChanged { anchorWidth=it.width }
                 .semantics { stateDescription=if(expanded)"Развёрнут" else "Свёрнут" },
             shape=RoundedCornerShape(10.dp),
             contentPadding=PaddingValues(horizontal=12.dp,vertical=6.dp)) {
@@ -93,7 +94,7 @@ internal fun <T> DiaryDropdown(selected:T,options:List<T>,label:(T)->String,onSe
             }
         }
         DropdownMenu(expanded=expanded,onDismissRequest={expanded=false},
-            modifier=Modifier.width(menuWidth).heightIn(max=menuHeight)) {
+            modifier=Modifier.width(menuWidth).heightIn(max=menuHeight).testTag("diary-dropdown-menu")) {
             options.forEach { item ->
                 DropdownMenuItem(text={Text(label(item),style=MaterialTheme.typography.bodyMedium)},
                     trailingIcon={ if(item==selected) Text("✓",color=MaterialTheme.colorScheme.primary) },

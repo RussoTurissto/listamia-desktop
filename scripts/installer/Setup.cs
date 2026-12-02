@@ -3,6 +3,8 @@ using System.Diagnostics;
 using System.IO;
 using System.Reflection;
 using System.Text;
+using System.Threading;
+using Microsoft.Win32;
 using System.Windows.Forms;
 
 [assembly: AssemblyTitle("Установка Листамии")]
@@ -31,14 +33,52 @@ internal static class Setup
         return result.Append('"').ToString();
     }
 
+    private static bool InsideInstalledDirectory()
+    {
+        string self = Path.GetFullPath(Assembly.GetExecutingAssembly().Location);
+        using (var uninstall = Registry.CurrentUser.OpenSubKey(@"Software\Microsoft\Windows\CurrentVersion\Uninstall"))
+        {
+            if (uninstall == null) return false;
+            foreach (string key in uninstall.GetSubKeyNames())
+            {
+                using (var entry = uninstall.OpenSubKey(key))
+                {
+                    if (entry == null || !String.Equals(entry.GetValue("DisplayName") as string,"Listamia",StringComparison.OrdinalIgnoreCase)) continue;
+                    string location = entry.GetValue("InstallLocation") as string;
+                    if (String.IsNullOrWhiteSpace(location) || !Path.IsPathRooted(location)) continue;
+                    string dir = Path.GetFullPath(location).TrimEnd('\\','/') + Path.DirectorySeparatorChar;
+                    if (self.StartsWith(dir,StringComparison.OrdinalIgnoreCase)) return true;
+                }
+            }
+        }
+        return false;
+    }
+
     [STAThread]
     private static int Main(string[] args)
     {
         bool silent = Array.Exists(args, a => a.StartsWith("/q", StringComparison.OrdinalIgnoreCase) ||
             a.Equals("/quiet", StringComparison.OrdinalIgnoreCase) || a.Equals("/passive", StringComparison.OrdinalIgnoreCase));
         string directory = null;
+        Mutex mutex = null;
+        bool ownsMutex = false;
         try
         {
+            mutex = new Mutex(false,@"Local\ListamiaSetup");
+            try { ownsMutex = mutex.WaitOne(0); }
+            catch (AbandonedMutexException) { ownsMutex = true; }
+            if (!ownsMutex)
+            {
+                if (!silent) MessageBox.Show("Установка Листамии уже запущена.", "Листамия", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                return 1618;
+            }
+            if (InsideInstalledDirectory())
+            {
+                if (!silent) MessageBox.Show("Переместите установщик из папки установленной Листамии в папку загрузок и запустите его снова.",
+                    "Установка Листамии", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                return 1602;
+            }
+
             string root = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
             while (DiaryShutdown.IsRunning(root))
             {
@@ -82,6 +122,7 @@ internal static class Setup
         {
             if (directory != null)
                 try { Directory.Delete(directory,true); } catch (IOException) { } catch (UnauthorizedAccessException) { }
+            if (mutex != null) { if (ownsMutex) mutex.ReleaseMutex(); mutex.Dispose(); }
         }
     }
 }

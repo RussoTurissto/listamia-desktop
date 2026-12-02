@@ -76,7 +76,7 @@ jobs:
       - name: Check signing script syntax
         shell: pwsh
         run: |
-          foreach ($script in @('scripts/new-windows-certificate.ps1','scripts/sign-windows.ps1','scripts/package-windows.ps1','scripts/test-upgrade.ps1','src/main/resources/media/camera.ps1')) {
+          foreach ($script in @('scripts/new-windows-certificate.ps1','scripts/sign-windows.ps1','scripts/package-windows.ps1','scripts/test-upgrade.ps1','scripts/test-upgrade-023.ps1','src/main/resources/media/camera.ps1')) {
             $tokens = $null
             $errors = $null
             [void][System.Management.Automation.Language.Parser]::ParseFile((Resolve-Path $script).Path,[ref]$tokens,[ref]$errors)
@@ -92,6 +92,7 @@ jobs:
           $installer = @(Get-ChildItem $dest -Filter *.exe)
           if ($installer.Count -ne 1) { throw 'Expected one installer' }
           ./scripts/test-upgrade.ps1 -Installer $installer[0].FullName
+          ./scripts/test-upgrade-023.ps1 -Installer $installer[0].FullName
       - name: Sign launcher and package signed Windows installer
         timeout-minutes: 25
         if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
@@ -104,7 +105,9 @@ jobs:
       - name: Verify upgrade using the signed release installer
         if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
         shell: pwsh
-        run: ./scripts/test-upgrade.ps1 -Installer (Resolve-Path dist/Listamia.exe)
+        run: |
+          ./scripts/test-upgrade.ps1 -Installer (Resolve-Path dist/Listamia.exe)
+          ./scripts/test-upgrade-023.ps1 -Installer (Resolve-Path dist/Listamia.exe)
       - uses: actions/upload-artifact@v4
         if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
         with:

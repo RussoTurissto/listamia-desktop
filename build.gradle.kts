@@ -16,6 +16,7 @@ dependencies {
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-swing:1.10.2")
     implementation("org.xerial:sqlite-jdbc:3.49.1.0")
     testImplementation(kotlin("test-junit"))
+    testImplementation(compose.desktop.uiTestJUnit4)
 }
 // The publisher fingerprint is public, but must be embedded at build time.
 val publisherPin = providers.environmentVariable("LISTAMIA_WINDOWS_CERT_SHA256").orElse("")

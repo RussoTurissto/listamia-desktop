@@ -1,0 +1,106 @@
+param([Parameter(Mandatory)][string]$Installer)
+$ErrorActionPreference='Stop'
+if ($env:RUNNER_ENVIRONMENT -ne 'github-hosted') { throw 'Upgrade test requires a disposable GitHub runner' }
+$dir=Join-Path $env:RUNNER_TEMP ('diary-upgrade-023-'+[Guid]::NewGuid().ToString('N'))
+New-Item -ItemType Directory $dir | Out-Null
+$previous=Join-Path $dir 'v023.exe'
+Invoke-WebRequest 'https://github.com/RussoTurissto/listamia-desktop/releases/download/v0.2.3/Listamia.exe' -OutFile $previous
+if ((Get-FileHash $previous).Hash -ne '89D07843012F36082DB3EF5C6FABC7D028ACC7F56378B781CEBED2E3532BF264') { throw 'Unexpected 0.2.3 digest' }
+function Installed {
+    $roots=@('HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*','HKLM:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*')
+    @(Get-ItemProperty $roots -ErrorAction SilentlyContinue | Where-Object DisplayName -eq Listamia)
+}
+function Install([string]$file,[string]$log,[int]$expected=0) {
+    $info=[Diagnostics.ProcessStartInfo]::new($file)
+    $info.UseShellExecute=$false
+    foreach($arg in @('/qn','/norestart','/L*v',"$dir\$log")) { $info.ArgumentList.Add($arg) }
+    $p=[Diagnostics.Process]::Start($info)
+    try {
+        if (-not $p.WaitForExit(240000)) { throw 'Installer timed out' }
+        if ($p.ExitCode -ne $expected) {
+            if(Test-Path -LiteralPath "$dir\$log") { Get-Content -LiteralPath "$dir\$log" -Tail 100 | Write-Host }
+            throw "Installer exit $($p.ExitCode), expected $expected"
+        }
+    } finally { if(-not $p.HasExited){$p.Kill($true)};$p.Dispose() }
+}
+$profile=Join-Path $env:LOCALAPPDATA 'ListamiaData'
+$lock=Join-Path $profile 'instance.lock'
+$request=Join-Path $profile 'close-for-update.request'
+$env:DIARY_TEST_DB=Join-Path $profile 'diary.db'
+function Locked {
+    if (-not (Test-Path -LiteralPath $lock)) { return $false }
+    try { $s=[IO.File]::Open($lock,'Open','ReadWrite','None'); $s.Dispose(); return $false }
+    catch [IO.IOException] { return $true }
+}
+function StartTray([string]$exe) {
+    $p=Start-Process -FilePath $exe -ArgumentList @('--startup','--tray') -PassThru
+    try {
+        $limit=(Get-Date).AddSeconds(30)
+        while (-not (Locked) -and (Get-Date) -lt $limit -and -not $p.HasExited) { Start-Sleep -Milliseconds 150 }
+        if ($p.HasExited -or -not (Locked)) { throw 'Diary did not acquire its instance lock' }
+        Start-Sleep -Seconds 3
+        return $p
+    } catch { if(-not $p.HasExited){$p.Kill($true);[void]$p.WaitForExit(15000)};$p.Dispose();throw }
+}
+if (@(Installed).Count -ne 0) { throw 'Previous installer test left an installation' }
+Install $previous 'old023.log'
+$old=@(Installed)
+if ($old.Count -ne 1 -or $old[0].DisplayVersion -ne '0.2.3') { throw 'Expected actual 0.2.3 installation' }
+$oldExe=Join-Path $old[0].InstallLocation 'Listamia.exe'
+$p=StartTray $oldExe
+try {
+    Install $Installer 'blocked.log' 1602
+    if ($p.HasExited -or -not (Locked)) { throw 'Old running diary was terminated by installer' }
+    $still=@(Installed)
+    if ($still.Count -ne 1 -or $still[0].DisplayVersion -ne '0.2.3') { throw 'Blocked upgrade modified installation' }
+    Write-Host 'PASS: old tray process protected; installer refused to modify files.'
+} finally {
+    # Old 0.2.3 cannot receive the new cooperative shutdown request. This is
+    # disposable CI cleanup only, never the product installer behavior.
+    if (-not $p.HasExited) { $p.Kill($true); [void]$p.WaitForExit(15000) }
+    $p.Dispose()
+}
+if (Locked) { throw 'Old test lock not released' }
+@'
+import os, sqlite3
+with sqlite3.connect(os.environ['DIARY_TEST_DB']) as db:
+    assert db.execute('pragma quick_check').fetchone()[0]=='ok'
+    db.execute('INSERT OR REPLACE INTO preferences(key,value) VALUES(?,?)',('ci-upgrade-marker','сохранено'))
+'@ | python -
+if ($LASTEXITCODE) { throw 'Unable to seed current diary profile' }
+$before=(Get-FileHash -LiteralPath $env:DIARY_TEST_DB).Hash
+$attachmentDir=Join-Path $profile 'attachments'
+New-Item -ItemType Directory -Force $attachmentDir | Out-Null
+$attachment=Join-Path $attachmentDir 'ci-upgrade-preserved.txt'
+'CI test attachment' | Set-Content -LiteralPath $attachment -Encoding utf8
+$attachmentHash=(Get-FileHash -LiteralPath $attachment).Hash
+Install $Installer 'upgrade024.log'
+$new=@(Installed)
+if ($new.Count -ne 1 -or $new[0].DisplayVersion -ne '0.2.4' -or $new[0].InstallLocation -ne $old[0].InstallLocation) { throw 'Incorrect 0.2.4 upgrade registration' }
+if ((Get-FileHash -LiteralPath $env:DIARY_TEST_DB).Hash -ne $before) { throw 'Current diary modified by installer' }
+if ((Get-FileHash -LiteralPath $attachment).Hash -ne $attachmentHash) { throw 'Attachment modified by installer' }
+$p=StartTray (Join-Path $new[0].InstallLocation 'Listamia.exe')
+try {
+    $limit=(Get-Date).AddSeconds(30)
+    while (-not $p.HasExited -and (Get-Date) -lt $limit) {
+        if (-not (Test-Path -LiteralPath $request)) { New-Item -ItemType File -Path $request -ErrorAction SilentlyContinue | Out-Null }
+        if ($p.WaitForExit(2000)) { break }
+    }
+    if (-not $p.HasExited -or $p.ExitCode -ne 0 -or (Locked)) { throw 'Cooperative tray shutdown failed' }
+    Write-Host 'PASS: 0.2.4 closed gracefully in tray and released profile lock.'
+} finally {
+    if (-not $p.HasExited) { $p.Kill($true); [void]$p.WaitForExit(15000) }
+    $p.Dispose()
+    Remove-Item -LiteralPath $request -Force -ErrorAction SilentlyContinue
+}
+@'
+import os, sqlite3
+with sqlite3.connect(os.environ['DIARY_TEST_DB']) as db:
+    assert db.execute('pragma quick_check').fetchone()[0]=='ok'
+    assert db.execute('SELECT value FROM preferences WHERE key=?',('ci-upgrade-marker',)).fetchone()[0]=='сохранено'
+'@ | python -
+if ($LASTEXITCODE) { throw 'Current diary did not retain settings after restart' }
+$p=Start-Process msiexec.exe -ArgumentList @('/x',$new[0].PSChildName,'/qn','/norestart') -PassThru -Wait -WindowStyle Hidden
+if ($p.ExitCode -ne 0 -or @(Installed).Count -ne 0) { throw '0.2.4 uninstall failed' }
+if ((Get-FileHash -LiteralPath $attachment).Hash -ne $attachmentHash) { throw 'Uninstall modified attachment' }
+Write-Host 'PASS: 0.2.3 -> 0.2.4, running tray protection, database, attachment, settings, cooperative shutdown and uninstall.'
