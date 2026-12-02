@@ -77,3 +77,16 @@ $p=Start-Process msiexec.exe -ArgumentList @('/x',$new[0].PSChildName,'/qn','/no
 if ($p.ExitCode -ne 0 -or @(Installed).Count -ne 0 -or (Test-Path -LiteralPath $exe)) { throw 'Uninstall failed' }
 Assert-Preserved
 Write-Host 'PASS: 0.2.2 upgrade, one installation, retained location and database, launcher, shortcut, opt-in startup, uninstall.'
+
+# Both upgrade scenarios run on the same disposable hosted VM. Archive only
+# the synthetic profile from this completed test, rather than deleting it.
+if ($env:RUNNER_ENVIRONMENT -ne 'github-hosted' -or @(Installed).Count -ne 0) { throw 'Unsafe test profile isolation' }
+foreach ($name in @('Listamia','ListamiaData')) {
+    $fixture=Join-Path $env:LOCALAPPDATA $name
+    if (Test-Path -LiteralPath $fixture) {
+        $item=Get-Item -LiteralPath $fixture
+        if ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) { throw 'Unexpected test profile link' }
+        Move-Item -LiteralPath $fixture -Destination (Join-Path $dir $name)
+    }
+}
+Write-Host 'PASS: archived synthetic 0.2.2 migration fixture for independent upgrade scenario.'

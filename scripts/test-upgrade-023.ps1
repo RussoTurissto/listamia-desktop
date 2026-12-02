@@ -10,10 +10,11 @@ function Installed {
     $roots=@('HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*','HKLM:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*')
     @(Get-ItemProperty $roots -ErrorAction SilentlyContinue | Where-Object DisplayName -eq Listamia)
 }
-function Install([string]$file,[string]$log,[int]$expected=0) {
+function Install([string]$file,[string]$log,[int]$expected=0,[string[]]$properties=@()) {
     $info=[Diagnostics.ProcessStartInfo]::new($file)
     $info.UseShellExecute=$false
     foreach($arg in @('/qn','/norestart','/L*v',"$dir\$log")) { $info.ArgumentList.Add($arg) }
+    foreach($property in $properties) { $info.ArgumentList.Add($property) }
     $p=[Diagnostics.Process]::Start($info)
     $setupTrace=Join-Path ([IO.Path]::GetTempPath()) ("ListamiaSetup-"+$p.Id+".log")
     try {
@@ -24,7 +25,12 @@ function Install([string]$file,[string]$log,[int]$expected=0) {
         }
         if ($p.ExitCode -ne $expected) {
             if(Test-Path -LiteralPath $setupTrace) { Get-Content -LiteralPath $setupTrace | Write-Host }
-            if(Test-Path -LiteralPath "$dir\$log") { Get-Content -LiteralPath "$dir\$log" -Tail 100 | Write-Host }
+            if(Test-Path -LiteralPath "$dir\$log") {
+                Select-String -LiteralPath "$dir\$log" -Pattern 'Return value 3|PreserveDiaryData|CustomAction.*returned|Error [0-9]{4}' -Context 6,8 | Select-Object -Last 12 | Out-Host
+                Get-Content -LiteralPath "$dir\$log" -Tail 100 | Write-Host
+            }
+            $migrationLog=Join-Path $env:LOCALAPPDATA 'ListamiaData-migration.log'
+            if(Test-Path -LiteralPath $migrationLog) { Get-Content -LiteralPath $migrationLog | Write-Host }
             throw "Installer exit $($p.ExitCode), expected $expected"
         }
     } finally { if(-not $p.HasExited){$p.Kill($true)};$p.Dispose() }
@@ -49,7 +55,11 @@ function StartTray([string]$exe) {
     } catch { if(-not $p.HasExited){$p.Kill($true);[void]$p.WaitForExit(15000)};$p.Dispose();throw }
 }
 if (@(Installed).Count -ne 0) { throw 'Previous installer test left an installation' }
-Install $previous 'old023.log'
+if (Test-Path -LiteralPath $profile) { throw '0.2.3 scenario requires a fresh synthetic profile' }
+# The released 0.2.3 helper executes before CostFinalize. Its unattended
+# initial install needs an explicit target, equivalent to choosing a folder in UI.
+$oldTarget=Join-Path $env:LOCALAPPDATA 'Listamia'
+Install $previous 'old023.log' 0 @("INSTALLDIR=$oldTarget")
 $old=@(Installed)
 if ($old.Count -ne 1 -or $old[0].DisplayVersion -ne '0.2.3') { throw 'Expected actual 0.2.3 installation' }
 $oldExe=Join-Path $old[0].InstallLocation 'Listamia.exe'
@@ -110,3 +120,14 @@ $p=Start-Process msiexec.exe -ArgumentList @('/x',$new[0].PSChildName,'/qn','/no
 if ($p.ExitCode -ne 0 -or @(Installed).Count -ne 0) { throw '0.2.4 uninstall failed' }
 if ((Get-FileHash -LiteralPath $attachment).Hash -ne $attachmentHash) { throw 'Uninstall modified attachment' }
 Write-Host 'PASS: 0.2.3 -> 0.2.4, running tray protection, database, attachment, settings, cooperative shutdown and uninstall.'
+
+# Check clean installation without a supplied INSTALLDIR, retaining an existing
+# data profile as a real user would after uninstalling the application.
+$afterUninstall=(Get-FileHash -LiteralPath $env:DIARY_TEST_DB).Hash
+Install $Installer 'fresh024.log'
+$fresh=@(Installed)
+if ($fresh.Count -ne 1 -or $fresh[0].DisplayVersion -ne '0.2.4') { throw 'Fresh 0.2.4 installation failed' }
+if ((Get-FileHash -LiteralPath $env:DIARY_TEST_DB).Hash -ne $afterUninstall) { throw 'Fresh install modified existing diary' }
+$p=Start-Process msiexec.exe -ArgumentList @('/x',$fresh[0].PSChildName,'/qn','/norestart') -PassThru -Wait -WindowStyle Hidden
+if ($p.ExitCode -ne 0 -or @(Installed).Count -ne 0) { throw 'Fresh installation uninstall failed' }
+Write-Host 'PASS: fresh 0.2.4 installation without explicit target and existing profile preservation.'

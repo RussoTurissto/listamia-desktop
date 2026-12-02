@@ -46,6 +46,12 @@ $fragment=$fragment.Replace('__DIARY_PRESERVE_EXE__',[Security.SecurityElement]:
 $template=$template.Replace('!(loc.MainFeatureTitle)','!(loc.Diary.MainFeatureTitle)').Replace('!(loc.DowngradeErrorMessage)','!(loc.Diary.DowngradeErrorMessage)').Replace('!(loc.DisallowUpgradeErrorMessage)','!(loc.Diary.DisallowUpgradeErrorMessage)')
 $template=$template.Replace('<UIRef Id="JpUI"/>',$fragment)
 $template=$template.Replace('<ComponentGroupRef Id="Files"/>','<ComponentGroupRef Id="Files"/><ComponentRef Id="DiaryStartup"/>')
+# Resolve INSTALLDIR before the migration helper runs, including clean silent
+# installs. InstallValidate -> RemoveExistingProducts is an MSI-supported
+# early upgrade sequence; migration still executes before old files are removed.
+$oldSequence='<RemoveExistingProducts Before="CostInitialize"/>'
+if (-not $template.Contains($oldSequence)) { throw 'Unexpected jpackage upgrade sequence' }
+$template=$template.Replace($oldSequence,'<RemoveExistingProducts After="InstallValidate"/>')
 $template=$template.Replace('$(var.JpAppDescription)','Личный ежедневник')
 $template=$template.Replace('JpProductLanguage=1033','JpProductLanguage=1049').Replace('<Product','<Product Codepage="1251"').Replace('<Package','<Package SummaryCodepage="1251"')
 [IO.File]::WriteAllText("$resources\main.wxs",$template)
