@@ -103,6 +103,7 @@ private fun launchDiary(instance: DesktopInstance, smoke: Boolean, startHidden: 
         width = geometry.width.dp, height = geometry.height.dp
     )
     var visible by remember { mutableStateOf(!startHidden || store == null) }
+    var canExitForUpdate by remember { mutableStateOf(store == null) }
     var frame by remember { mutableStateOf<java.awt.Frame?>(null) }
     var tray by remember { mutableStateOf<DesktopTray?>(null) }
     var reminderMessages by remember { mutableStateOf(emptyList<String>()) }
@@ -127,7 +128,7 @@ private fun launchDiary(instance: DesktopInstance, smoke: Boolean, startHidden: 
         if (installed == null) visible = true
         onDispose { installed?.close() }
     }
-    LaunchedEffect(instance) { instance.listen(::restore) }
+    LaunchedEffect(instance) { instance.listen(::restore) { if(canExitForUpdate) exitApplication() else restore() } }
     if (store != null) RunningReminders(store) { messages ->
         reminderMessages = (reminderMessages + messages).takeLast(20)
         tray?.notify(messages)
@@ -139,7 +140,7 @@ private fun launchDiary(instance: DesktopInstance, smoke: Boolean, startHidden: 
             MaterialTheme { Surface(Modifier.fillMaxSize()) { Box(contentAlignment = Alignment.Center) {
                 Column(horizontalAlignment=Alignment.CenterHorizontally) { Text("Не удалось открыть ежедневник.\n" + (opened.exceptionOrNull()?.message ?: "Ошибка базы данных")); Button(onClick=::exitApplication){Text("Закрыть")} }
             } } }
-        } else Diary(store, state, onExit = ::exitApplication, reminderMessages = reminderMessages,
+        } else Diary(store, state, onExit = ::exitApplication, onUpdateExitAllowed={canExitForUpdate=it}, reminderMessages = reminderMessages,
             showReminders = visible && !state.isMinimized, dismissReminders = { reminderMessages = emptyList() },
             drawTimings = drawTimes, onResizeObserved = if(smoke) { value -> observed = value } else null, smokeAppearance=smokeAppearance)
         if(smoke && report != null) {
@@ -411,7 +412,7 @@ private class FrameTimings {
 private data class ResizeObservation(val width:Float,val height:Float,val mode:WindowMode,val dock:Float,val appearance:Appearance,val pitch:Int,val row:Int)
 
 @Composable
-private fun WindowScope.Diary(store: DiaryStore, windowState: WindowState, onExit: () -> Unit, reminderMessages:List<String>, showReminders:Boolean, dismissReminders:()->Unit, drawTimings: FrameTimings?, onResizeObserved: ((ResizeObservation)->Unit)? = null, smokeAppearance:Appearance?=null) {
+private fun WindowScope.Diary(store: DiaryStore, windowState: WindowState, onExit: () -> Unit, onUpdateExitAllowed:(Boolean)->Unit, reminderMessages:List<String>, showReminders:Boolean, dismissReminders:()->Unit, drawTimings: FrameTimings?, onResizeObserved: ((ResizeObservation)->Unit)? = null, smokeAppearance:Appearance?=null) {
     var selected by remember { mutableStateOf(LocalDate.now()) }
     var month by remember { mutableStateOf(YearMonth.from(selected)) }
     var categories by remember(store) { mutableStateOf(store.categories()) }
@@ -456,7 +457,7 @@ private fun WindowScope.Diary(store: DiaryStore, windowState: WindowState, onExi
     val dateTitle = remember(selected) { selected.format(dateFormat).replaceFirstChar { it.titlecase(ru) } }
     val coverBrush = remember { Brush.linearGradient(listOf(Color(0xff435b43),Color(0xff819477))) }
     MaterialTheme(colorScheme = if(darkMode) dark else light) {
-      CompositionLocalProvider(LocalAppearance provides effectiveAppearance) {
+      CompositionLocalProvider(LocalAppearance provides effectiveAppearance, LocalDiaryDialogSize provides windowState.size) {
         val grid = paperGrid()
         CompositionLocalProvider(LocalGrid provides grid) {
         // Updater and editor state live above adaptive layout branches.
@@ -464,6 +465,7 @@ private fun WindowScope.Diary(store: DiaryStore, windowState: WindowState, onExi
             blocked = creating || editor != null || editingNote || deleting != null || error != null || settingsOpen || devicesOpen || reminderMessages.isNotEmpty(),
             onExit = onExit, dialogHeight = dialogHeight
         ) { openUpdates, updatesEnabled ->
+        SideEffect { onUpdateExitAllowed(updatesEnabled && !creating && editor==null && !editingNote && deleting==null && error==null && !settingsOpen && !devicesOpen) }
         val frameProbe = if (drawTimings == null) Modifier else Modifier.drawWithContent {
             val start = System.nanoTime()
             drawContent()
@@ -544,7 +546,8 @@ private fun WindowScope.Diary(store: DiaryStore, windowState: WindowState, onExi
                 if (visible > 0.001f || !compact || drawerOpen) {
                     Box(Modifier.offset { IntOffset((-sideWidth.toPx()*(1f-visible)).toInt(),0) }
                         .width(sideWidth).fillMaxHeight().clip(RoundedCornerShape(14.dp)).background(MaterialTheme.colorScheme.surface)) {
-                        Column(Modifier.fillMaxSize().verticalScroll(sidebarScroll).padding(12.dp),
+                        Column(Modifier.fillMaxSize().padding(12.dp)) {
+                          Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(sidebarScroll),
                             verticalArrangement=Arrangement.spacedBy(10.dp)) {
                             if (compact) TextButton(onClick={ drawerOpen=false }) { Text("Закрыть меню") }
                             CalendarPane(month,selected,{ month=it },{ select(it); if(compact) drawerOpen=false })
@@ -552,7 +555,10 @@ private fun WindowScope.Diary(store: DiaryStore, windowState: WindowState, onExi
                             Button(onClick={ select(LocalDate.now()); drawerOpen=false },modifier=Modifier.fillMaxWidth()) { Text("Сегодня") }
                             OutlinedButton(onClick={ creating=true; drawerOpen=false },modifier=Modifier.fillMaxWidth()) { Text("＋ Задача") }
                             OutlinedButton(onClick={ editingNote=true; drawerOpen=false },modifier=Modifier.fillMaxWidth()) { Text("Заметка дня") }
-                            OutlinedButton(onClick={ drawerOpen=false; settingsOpen=true },modifier=Modifier.fillMaxWidth(),enabled=updatesEnabled) { Text("Настройки") }
+                          }
+                          HorizontalDivider(Modifier.padding(top=6.dp,bottom=4.dp))
+                          SettingsGear(enabled=updatesEnabled,onClick={drawerOpen=false;settingsOpen=true},
+                              modifier=Modifier.align(Alignment.CenterHorizontally))
                         }
                     }
                 }
@@ -577,14 +583,14 @@ private fun WindowScope.Diary(store: DiaryStore, windowState: WindowState, onExi
             onClose = { attempt{refresh()}; editingNote=false },
             onDay = { day -> select(day); attempt{refresh()} })
         if(showReminders&&reminderMessages.isNotEmpty()&&!creating&&editor==null&&!editingNote&&!settingsOpen&&!devicesOpen&&deleting==null&&error==null) {
-            AlertDialog(onDismissRequest=dismissReminders,title={Text("Напоминания")},
+            DiaryDialog(onDismissRequest=dismissReminders,title={Text("Напоминания")},
                 text={Column(Modifier.heightIn(max=dialogHeight).verticalScroll(rememberScrollState())){reminderMessages.forEach{Text(it)}}},
                 confirmButton={TextButton(onClick=dismissReminders){Text("Закрыть")}})
         }
-        deleting?.let { task -> AlertDialog(onDismissRequest = { deleting = null },title = { Text("Удалить задачу?") },
+        deleting?.let { task -> DiaryDialog(onDismissRequest = { deleting = null },title = { Text("Удалить задачу?") },
             text = { Column(Modifier.heightIn(max=dialogHeight).verticalScroll(rememberScrollState())) { Text(task.title) } },confirmButton = { Button(onClick = { attempt { store.delete(task); refresh(); deleting = null } }) { Text("Удалить") } },
             dismissButton = { TextButton(onClick = { deleting = null }) { Text("Отмена") } }) }
-        error?.let { message -> AlertDialog(onDismissRequest = { error = null },title = { Text("Ошибка") },
+        error?.let { message -> DiaryDialog(onDismissRequest = { error = null },title = { Text("Ошибка") },
             text = { Column(Modifier.heightIn(max=dialogHeight).verticalScroll(rememberScrollState())) { Text(message) } },confirmButton = { TextButton(onClick = { error = null }) { Text("Закрыть") } }) }
         }
       }

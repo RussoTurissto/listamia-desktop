@@ -321,7 +321,7 @@ internal fun annotated(value:String,highlight:Color=Color(0xFFDBC36A)):Annotated
     val target=colorTarget
     val targetSection=HeadingSection.entries.firstOrNull{it.name==target}
     val options=listOf("Бумага и блокнот","Шрифты записей","Шрифты заголовков","Цвет чернил","Цвет заголовков","Тема приложения","Верхняя заставка","Категории задач","Запуск приложения","Устройства","Обновления")
-    AlertDialog(onDismissRequest=::back,title={Text(if(target!=null)targetSection?.label ?: "Общий цвет" else section.ifEmpty{"Настройки"})},
+    DiaryDialog(onDismissRequest=::back,title={Text(if(target!=null)targetSection?.label ?: "Общий цвет" else section.ifEmpty{"Настройки"})},
         text={val menuScroll=key(section,target){rememberScrollState()};Column(Modifier.fillMaxWidth().heightIn(max=height).verticalScroll(menuScroll),verticalArrangement=Arrangement.spacedBy(8.dp)){
             when(section) {
                 ""->{options.forEach{label->OutlinedButton(onClick={when(label){"Обновления"->{onClose();onUpdates()};"Устройства"->{onClose();onDevices()};else->section=label}},modifier=Modifier.fillMaxWidth()){Text(label)}};Text("Windows · "+version)}

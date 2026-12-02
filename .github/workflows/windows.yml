@@ -76,7 +76,7 @@ jobs:
       - name: Check signing script syntax
         shell: pwsh
         run: |
-          foreach ($script in @('scripts/new-windows-certificate.ps1','scripts/sign-windows.ps1','scripts/package-windows.ps1','scripts/test-upgrade.ps1','src/main/resources/media/camera.ps1')) {
+          foreach ($script in @('scripts/new-windows-certificate.ps1','scripts/sign-windows.ps1','scripts/package-windows.ps1','scripts/test-upgrade.ps1','scripts/test-upgrade-023.ps1','src/main/resources/media/camera.ps1')) {
             $tokens = $null
             $errors = $null
             [void][System.Management.Automation.Language.Parser]::ParseFile((Resolve-Path $script).Path,[ref]$tokens,[ref]$errors)
@@ -92,6 +92,7 @@ jobs:
           $installer = @(Get-ChildItem $dest -Filter *.exe)
           if ($installer.Count -ne 1) { throw 'Expected one installer' }
           ./scripts/test-upgrade.ps1 -Installer $installer[0].FullName
+          ./scripts/test-upgrade-023.ps1 -Installer $installer[0].FullName
       - name: Sign launcher and package signed Windows installer
         timeout-minutes: 25
         if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
@@ -104,11 +105,13 @@ jobs:
       - name: Verify upgrade using the signed release installer
         if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
         shell: pwsh
-        run: ./scripts/test-upgrade.ps1 -Installer (Resolve-Path dist/Listamia.exe)
+        run: |
+          ./scripts/test-upgrade.ps1 -Installer (Resolve-Path dist/Listamia.exe)
+          ./scripts/test-upgrade-023.ps1 -Installer (Resolve-Path dist/Listamia.exe)
       - uses: actions/upload-artifact@v4
         if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
         with:
-          name: listamia-windows-0.2.3-signed
+          name: listamia-windows-0.2.4-signed
           path: dist/
           if-no-files-found: error
           retention-days: 30
@@ -121,14 +124,14 @@ jobs:
 
   publish:
     needs: windows
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && github.event.head_commit.message == 'Release Windows 0.2.3 Stable'
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && github.event.head_commit.message == 'Release Windows 0.2.4 Stable'
     runs-on: ubuntu-latest
     permissions:
       contents: write
     steps:
       - uses: actions/download-artifact@v4
         with:
-          name: listamia-windows-0.2.3-signed
+          name: listamia-windows-0.2.4-signed
           path: dist
       - name: Publish verified Windows installer
         working-directory: dist
@@ -139,9 +142,9 @@ jobs:
           set -euo pipefail
           sha256sum --check SHA256SUMS.txt
           digest=$(sha256sum Listamia.exe | cut -d' ' -f1)
-          printf '%s\n' 'Листамия 0.2.3 для Windows. Управление окном Windows, верхние заставки ежедневника, пользовательские категории и настройки запуска.' '' '<!-- Listamia-Windows-InstallerVersion: 0.2.3 -->' > notes.txt
-          gh release create v0.2.3 Listamia.exe SHA256SUMS.txt Listamia.cer --draft --target "$GITHUB_SHA" --title 'Листамия 0.2.3 для Windows' --notes-file notes.txt
-          id=$(gh release view v0.2.3 --json databaseId --jq .databaseId)
+          printf '%s\n' 'Листамия 0.2.4 для Windows. Компактные диалоги, выпадающие списки, шестерёнка настроек и обновлённый установщик.' '' '<!-- Listamia-Windows-InstallerVersion: 0.2.4 -->' > notes.txt
+          gh release create v0.2.4 Listamia.exe SHA256SUMS.txt Listamia.cer --draft --target "$GITHUB_SHA" --title 'Листамия 0.2.4 для Windows' --notes-file notes.txt
+          id=$(gh release view v0.2.4 --json databaseId --jq .databaseId)
           uploaded=$(gh api "repos/$GH_REPO/releases/$id/assets" --jq '.[] | select(.name=="Listamia.exe" and .state=="uploaded") | .digest')
           test "$uploaded" = "sha256:$digest"
-          gh release edit v0.2.3 --draft=false --latest
+          gh release edit v0.2.4 --draft=false --latest

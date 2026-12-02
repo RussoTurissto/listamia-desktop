@@ -11,6 +11,7 @@ function Install([string]$file,[string]$log) {
     $info.UseShellExecute=$false
     foreach($arg in @('/qn','/norestart','/L*v',"$dir\$log")) { $info.ArgumentList.Add($arg) }
     $p=[Diagnostics.Process]::Start($info)
+    $setupTrace=Join-Path ([IO.Path]::GetTempPath()) ("ListamiaSetup-"+$p.Id+".log")
     if (-not $p.WaitForExit(240000) -or $p.ExitCode -ne 0) {
         if (Test-Path -LiteralPath "$dir\$log") {
             Select-String -LiteralPath "$dir\$log" -Pattern 'Return value 3|PreserveDiaryData|CustomAction.*returned|Error [0-9]{4}' -Context 6,8 | Select-Object -Last 12 | Out-Host
@@ -18,6 +19,9 @@ function Install([string]$file,[string]$log) {
         }
         $migrationLog=Join-Path $env:LOCALAPPDATA 'ListamiaData-migration.log'
         if (Test-Path -LiteralPath $migrationLog) { Get-Content -LiteralPath $migrationLog | Write-Host }
+        if (Test-Path -LiteralPath $setupTrace) { Get-Content -LiteralPath $setupTrace | Write-Host }
+        Get-CimInstance Win32_Process -Filter "Name='msiexec.exe' OR Name='Listamia.exe'" | Select-Object Name,ProcessId,ParentProcessId | Format-Table | Out-Host
+        if(-not $p.HasExited) { $p.Kill($true); [void]$p.WaitForExit(15000) }
         throw 'Installer failed'
     }
 }
@@ -55,7 +59,7 @@ function Assert-Preserved {
 }
 Install $Installer 'new.log'
 $new=@(Installed)
-if ($new.Count -ne 1 -or $new[0].DisplayVersion -ne '0.2.3') { throw 'Incorrect MSI upgrade registration' }
+if ($new.Count -ne 1 -or $new[0].DisplayVersion -ne '0.2.4') { throw 'Incorrect MSI upgrade registration' }
 if ($new[0].InstallLocation -ne $old[0].InstallLocation) { throw 'Install directory changed' }
 Assert-Preserved
 $migrationLog=Join-Path $env:LOCALAPPDATA 'ListamiaData-migration.log'
@@ -73,3 +77,16 @@ $p=Start-Process msiexec.exe -ArgumentList @('/x',$new[0].PSChildName,'/qn','/no
 if ($p.ExitCode -ne 0 -or @(Installed).Count -ne 0 -or (Test-Path -LiteralPath $exe)) { throw 'Uninstall failed' }
 Assert-Preserved
 Write-Host 'PASS: 0.2.2 upgrade, one installation, retained location and database, launcher, shortcut, opt-in startup, uninstall.'
+
+# Both upgrade scenarios run on the same disposable hosted VM. Archive only
+# the synthetic profile from this completed test, rather than deleting it.
+if ($env:RUNNER_ENVIRONMENT -ne 'github-hosted' -or @(Installed).Count -ne 0) { throw 'Unsafe test profile isolation' }
+foreach ($name in @('Listamia','ListamiaData')) {
+    $fixture=Join-Path $env:LOCALAPPDATA $name
+    if (Test-Path -LiteralPath $fixture) {
+        $item=Get-Item -LiteralPath $fixture
+        if ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) { throw 'Unexpected test profile link' }
+        Move-Item -LiteralPath $fixture -Destination (Join-Path $dir $name)
+    }
+}
+Write-Host 'PASS: archived synthetic 0.2.2 migration fixture for independent upgrade scenario.'

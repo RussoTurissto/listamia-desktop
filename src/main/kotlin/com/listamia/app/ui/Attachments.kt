@@ -79,7 +79,7 @@ internal fun safeSuffix(name:String):String {
         }
     }
     val visible=state.existing.filterNot{it.id in state.removed}.map{it.id to (state.renamed[it.id]?:it.name)}+state.pending.map{it.id to it.name}
-    if(preview==null&&renameId==null&&confirmRemove==null&&!record&&!camera)AlertDialog(onDismissRequest={if(!state.busy)onClose()},title={Text("Вложения")},text={Column(Modifier.heightIn(max=height).verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(6.dp)){
+    if(preview==null&&renameId==null&&confirmRemove==null&&!record&&!camera)DiaryDialog(onDismissRequest={if(!state.busy)onClose()},title={Text("Вложения")},text={Column(Modifier.heightIn(max=height).verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(6.dp)){
         OutlinedButton(onClick={runCatching{chooseLocalFiles()}.onSuccess{add(it)}.onFailure{state.error=it.message}},modifier=Modifier.fillMaxWidth(),enabled=!state.busy){Text("Добавить файлы")}
         OutlinedButton(onClick={record=true},modifier=Modifier.fillMaxWidth(),enabled=!state.busy){Text("Записать голос")}
         OutlinedButton(onClick={camera=true},modifier=Modifier.fillMaxWidth(),enabled=!state.busy){Text("Снимок с камеры")}
@@ -89,12 +89,12 @@ internal fun safeSuffix(name:String):String {
         if(state.busy)LinearProgressIndicator(Modifier.fillMaxWidth())
         state.error?.let{Text(it,color=MaterialTheme.colorScheme.error)}
     }},confirmButton={Button(onClick=onClose,enabled=!state.busy){Text("Готово")}})
-    confirmRemove?.let{id->AlertDialog(onDismissRequest={confirmRemove=null},title={Text("Удалить вложение?")},confirmButton={Button(onClick={
+    confirmRemove?.let{id->DiaryDialog(onDismissRequest={confirmRemove=null},title={Text("Удалить вложение?")},confirmButton={Button(onClick={
         val pending=state.pending.firstOrNull{it.id==id}
         if(pending!=null){runCatching{Files.deleteIfExists(pending.path)};state.pending=state.pending.filterNot{it.id==id}}else{state.removed=state.removed+id;state.renamed=state.renamed-id}
         confirmRemove=null
     }){Text("Удалить")}},dismissButton={TextButton(onClick={confirmRemove=null}){Text("Отмена")}})}
-    renameId?.let{id->AlertDialog(onDismissRequest={renameId=null},title={Text("Переименовать вложение")},text={OutlinedTextField(renameText,{renameText=it.take(255)},singleLine=true)},confirmButton={Button(enabled=AttachmentChanges.validName(renameText),onClick={
+    renameId?.let{id->DiaryDialog(onDismissRequest={renameId=null},title={Text("Переименовать вложение")},text={OutlinedTextField(renameText,{renameText=it.take(255)},singleLine=true)},confirmButton={Button(enabled=AttachmentChanges.validName(renameText),onClick={
         if(state.pending.any{it.id==id})state.pending=state.pending.map{if(it.id==id)it.copy(name=renameText)else it}else state.renamed=state.renamed+(id to renameText);renameId=null
     }){Text("Сохранить")}},dismissButton={TextButton(onClick={renameId=null}){Text("Отмена")}})}
     if(record)RecordDialog(devices,state.directory,false,{record=false}){file->record=false;add(listOf(file))}

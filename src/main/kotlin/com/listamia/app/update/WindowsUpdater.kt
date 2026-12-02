@@ -15,8 +15,8 @@ import java.util.Base64
 import java.util.concurrent.TimeUnit
 
 object UpdateVersion {
-    const val DISPLAY = "0.2.3"
-    const val INSTALLER = "0.2.3"
+    const val DISPLAY = "0.2.4"
+    const val INSTALLER = "0.2.4"
 }
 
 internal data class Version(val major: Int, val minor: Int, val patch: Int, val rc: Int?) : Comparable<Version> {
@@ -249,7 +249,7 @@ internal class WindowsUpdater {
                 Start-Process -FilePath ${'$'}env:LISTAMIA_UPDATE_FILE -ErrorAction Stop
             } catch {
                 Add-Type -AssemblyName System.Windows.Forms
-                [void][System.Windows.Forms.MessageBox]::Show('Listamia: update could not be verified or started. Reopen the diary and try again.','Listamia')
+                [void][System.Windows.Forms.MessageBox]::Show('Не удалось проверить или запустить обновление. Откройте Листамию и повторите попытку.','Листамия')
                 exit 1
             }
         """.trimIndent()

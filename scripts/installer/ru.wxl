@@ -4,4 +4,9 @@
   <String Id="Diary.message.install.dir.exist">Папка [INSTALLDIR] уже существует. Продолжить установку?</String>
   <String Id="Diary.DowngradeErrorMessage">Уже установлена более новая версия Листамии.</String>
   <String Id="Diary.DisallowUpgradeErrorMessage">Обновить установленную версию не удалось.</String>
+  <String Id="Error1611">Не удалось автоматически закрыть приложения. Сохраните изменения, завершите Листамию через значок в трее и повторите установку.</String>
+  <String Id="MsiRMFilesInUseBannerBitmap">DiaryBanner</String>
+  <String Id="FilesInUseBannerBitmap">DiaryBanner</String>
+  <String Id="MsiRMFilesInUseDescription">Закройте приложения, использующие обновляемые файлы.</String>
+  <String Id="FilesInUseDescription">Закройте приложения, использующие обновляемые файлы.</String>
 </WixLocalization>

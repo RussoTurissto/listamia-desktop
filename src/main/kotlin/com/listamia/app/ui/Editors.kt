@@ -90,7 +90,7 @@ private fun parseDay(s:String)=runCatching{LocalDate.parse(s.trim()).takeIf{it.y
             visualTransformation=transform)
         if(limit)Text("Достигнут предел размера записи",color=MaterialTheme.colorScheme.error)
     }
-    if(linkOpen)AlertDialog(onDismissRequest={linkOpen=false},title={Text("Ссылка")},text={OutlinedTextField(url,{url=it.take(2048)},label={Text("https://")},singleLine=true)},
+    if(linkOpen)DiaryDialog(onDismissRequest={linkOpen=false},title={Text("Ссылка")},text={OutlinedTextField(url,{url=it.take(2048)},label={Text("https://")},singleLine=true)},
         confirmButton={Button(enabled=RichText.safeLink(url.trim())&&linkRange.max<=doc.text.length,onClick={apply(RichText.toggle(doc,linkRange.min,linkRange.max,InkMark.LINK,url.trim()),linkRange);linkOpen=false}){Text("Применить")}},
         dismissButton={TextButton(onClick={linkOpen=false}){Text("Отмена")}})
 }
@@ -118,7 +118,7 @@ private object MaterialThemePlaceholder { val highlight=androidx.compose.ui.grap
             finally{busy=false}
         }
     }
-    if(panel==null&&!discard)AlertDialog(onDismissRequest={close()},title={Text(if(original==null)"Новая задача"else"Редактирование задачи")},
+    if(panel==null&&!discard)DiaryDialog(onDismissRequest={close()},title={Text(if(original==null)"Новая задача"else"Редактирование задачи")},
         text={Column(Modifier.heightIn(max=height).verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(6.dp)){
             OutlinedTextField(draft.title,{draft=draft.copy(title=it.take(500))},label={Text("Название задачи *")},modifier=Modifier.fillMaxWidth(),singleLine=true,enabled=!busy)
             FieldRow("Категория",categories.find { it.id == draft.categoryKey() }?.title ?: draft.categoryKey()){if(!busy)panel="category"}
@@ -137,7 +137,7 @@ private object MaterialThemePlaceholder { val highlight=androidx.compose.ui.grap
         }},confirmButton={Button(onClick={save()},enabled=!busy&&!attachments.busy,modifier=Modifier.width(110.dp)){Text("Сохранить")}},
         dismissButton={OutlinedButton(onClick={close()},enabled=!busy,modifier=Modifier.width(110.dp)){Text("Отмена")}})
     when(panel){
-        "category" -> AlertDialog(onDismissRequest={panel=null}, title={Text("Категория")},
+        "category" -> DiaryDialog(onDismissRequest={panel=null}, title={Text("Категория")},
             text={Column(Modifier.heightIn(max=height).verticalScroll(rememberScrollState())) {
                 categories.forEach { item ->
                     TextButton(onClick={
@@ -164,13 +164,13 @@ private object MaterialThemePlaceholder { val highlight=androidx.compose.ui.grap
         "checklist"->ChecklistEditor(draft.checklistData,draft.repeatRule=="NONE",height,{panel=null}){v->draft=draft.copy(checklistData=v);panel=null}
         "attachments"->AttachmentPanel(store,attachments,height,{panel=null})
     }
-    if(discard)AlertDialog(onDismissRequest={discard=false},title={Text("Сохранить изменения?")},text={Text("Несохранённые изменения и новые вложения будут потеряны при выходе без сохранения.")},
-        confirmButton={Button(onClick={discard=false;save()}){Text("Сохранить")}},dismissButton={Column{TextButton(onClick=onClose){Text("Выйти без сохранения")};TextButton(onClick={discard=false}){Text("Продолжить")}}})
+    if(discard)DiaryDialog(onDismissRequest={discard=false},title={Text("Сохранить изменения?")},text={Text("Несохранённые изменения и новые вложения будут потеряны при выходе без сохранения.")},
+        confirmButton={Button(onClick={discard=false;save()}){Text("Сохранить")}},dismissButton={OutlinedButton(onClick=onClose){Text("Выйти без сохранения")}},extraButton={TextButton(onClick={discard=false}){Text("Продолжить")}},stackActions=true)
 }
 @Composable private fun DateEditor(initial:LocalDate,onClose:()->Unit,onSave:(LocalDate)->Unit){
     var selected by remember{mutableStateOf(initial)};var month by remember{mutableStateOf(YearMonth.from(initial))}
     var text by remember{mutableStateOf(initial.toString())}
-    AlertDialog(onDismissRequest=onClose,title={Text("Выбрать дату")},text={Column{
+    DiaryDialog(onDismissRequest=onClose,title={Text("Выбрать дату")},text={Column{
         Row(verticalAlignment=Alignment.CenterVertically){TextButton(onClick={month=month.minusMonths(1)}){Text("‹")};Text(month.atDay(1).format(DateTimeFormatter.ofPattern("LLLL yyyy",Locale.forLanguageTag("ru-RU"))),Modifier.weight(1f));TextButton(onClick={month=month.plusMonths(1)}){Text("›")}}
         Row{listOf("Пн","Вт","Ср","Чт","Пт","Сб","Вс").forEach{Box(Modifier.weight(1f),contentAlignment=Alignment.Center){Text(it,fontSize=11.sp)}}}
         val offset=month.atDay(1).dayOfWeek.value-1
@@ -181,14 +181,14 @@ private object MaterialThemePlaceholder { val highlight=androidx.compose.ui.grap
 }
 @Composable private fun TimeEditor(initial:Int?,onClose:()->Unit,onSave:(Int?)->Unit){
     var text by remember{mutableStateOf(EditorRules.display(initial))}
-    AlertDialog(onDismissRequest=onClose,title={Text("Время")},text={Column{OutlinedTextField(text,{text=it.take(5)},label={Text("ЧЧ:ММ")},singleLine=true,isError=text.isNotBlank()&&EditorRules.minute(text)==null);TextButton(onClick={onSave(null)}){Text("Очистить время")}}},
+    DiaryDialog(onDismissRequest=onClose,title={Text("Время")},text={Column{OutlinedTextField(text,{text=it.take(5)},label={Text("ЧЧ:ММ")},singleLine=true,isError=text.isNotBlank()&&EditorRules.minute(text)==null);TextButton(onClick={onSave(null)}){Text("Очистить время")}}},
         confirmButton={Button(enabled=text.isBlank()||EditorRules.minute(text)!=null,onClick={onSave(EditorRules.minute(text))}){Text("Готово")}},dismissButton={TextButton(onClick=onClose){Text("Отмена")}})
 }
 @Composable private fun ReminderEditor(task:TaskEntity,height:Dp,onClose:()->Unit,onSave:(String?,Int?)->Unit) {
     var mode by remember{mutableStateOf(if(task.reminderOffsets==null)0 else if(task.reminderOffsets.isEmpty())1 else 2)}
     var selected by remember{mutableStateOf(task.reminderOffsets?.split(",")?.mapNotNull{it.toIntOrNull()}?.toSet()?:setOf(0))}
     var time by remember{mutableStateOf(EditorRules.display(task.reminderMinute))}
-    AlertDialog(onDismissRequest=onClose,title={Text("Напоминания")},text={Column(Modifier.heightIn(max=height).verticalScroll(rememberScrollState())){
+    DiaryDialog(onDismissRequest=onClose,title={Text("Напоминания")},text={Column(Modifier.heightIn(max=height).verticalScroll(rememberScrollState())){
         listOf("По умолчанию (время задачи или 09:00)","Выключены","Пользовательские").forEachIndexed{i,label->Row(verticalAlignment=Alignment.CenterVertically){RadioButton(i==mode,{mode=i});Text(label)}}
         if(mode==2){listOf(0,5,10,15,30,60,120,1440).forEach{n->Row(verticalAlignment=Alignment.CenterVertically){Checkbox(n in selected,{b->selected=if(b)selected+n else selected-n});Text(if(n==0)"В момент события"else"За "+n+" мин.")}}
             OutlinedTextField(time,{time=it.take(5)},label={Text("Своё время ЧЧ:ММ")},singleLine=true)
@@ -198,7 +198,6 @@ private object MaterialThemePlaceholder { val highlight=androidx.compose.ui.grap
 }
 @Composable private fun RepeatEditor(task:TaskEntity,height:Dp,onClose:()->Unit,onSave:(TaskEntity)->Unit){
     var rule by remember{mutableStateOf(RepeatRule.entries.firstOrNull{it.name==task.repeatRule}?:RepeatRule.NONE)}
-    var expanded by remember{mutableStateOf(false)}
     var interval by remember{mutableStateOf(task.repeatInterval.toString())};var mask by remember{mutableStateOf(task.repeatDays)}
     var monthly by remember{mutableStateOf(task.repeatDays.toString())}
     var endMode by remember{mutableStateOf(if(task.repeatUntilDay!=null)1 else if(task.repeatCount!=null)2 else 0)}
@@ -212,8 +211,8 @@ private object MaterialThemePlaceholder { val highlight=androidx.compose.ui.grap
         if(rule!=RepeatRule.NONE&&((endMode==1&&v.repeatUntilDay==null)||(endMode==2&&v.repeatCount==null))){error="Проверьте окончание";return}
         val issue=EditorRules.validate(v.copy(title=v.title.ifBlank{"Черновик"}));if(issue!=null){error=issue;return};onSave(v)
     }
-    AlertDialog(onDismissRequest=onClose,title={Text("Повторение")},text={Column(Modifier.heightIn(max=height).verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(6.dp)){
-        Box{OutlinedButton(onClick={expanded=true},modifier=Modifier.fillMaxWidth()){Text(rule.label,Modifier.weight(1f));Text("▾")};DropdownMenu(expanded,{expanded=false}){RepeatRule.entries.forEach{r->DropdownMenuItem(text={Text(r.label)},onClick={rule=r;expanded=false;if(r==RepeatRule.WEEKLY&&mask==0)mask=1 shl (LocalDate.ofEpochDay(task.dateEpochDay).dayOfWeek.value-1);if(r==RepeatRule.MONTHLY_DAY)monthly=LocalDate.ofEpochDay(task.dateEpochDay).dayOfMonth.toString();if(r==RepeatRule.MONTHLY_WEEKDAY)monthly="0"})}}}
+    DiaryDialog(onDismissRequest=onClose,title={Text("Повторение")},text={Column(Modifier.heightIn(max=height).verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(6.dp)){
+        DiaryDropdown(rule,RepeatRule.entries,{it.label}){r->rule=r;if(r==RepeatRule.WEEKLY&&mask==0)mask=1 shl (LocalDate.ofEpochDay(task.dateEpochDay).dayOfWeek.value-1);if(r==RepeatRule.MONTHLY_DAY)monthly=LocalDate.ofEpochDay(task.dateEpochDay).dayOfMonth.toString();if(r==RepeatRule.MONTHLY_WEEKDAY)monthly="0"}
         if(rule!=RepeatRule.NONE){
             OutlinedTextField(interval,{interval=it.filter(Char::isDigit).take(3)},label={Text("Интервал (1–999)")},singleLine=true)
             if(rule==RepeatRule.WEEKLY)listOf("Пн","Вт","Ср","Чт","Пт","Сб","Вс").forEachIndexed{i,label->Row(verticalAlignment=Alignment.CenterVertically){Checkbox(mask and (1 shl i)!=0,{mask=mask xor (1 shl i)});Text(label)}}
@@ -232,7 +231,7 @@ private object MaterialThemePlaceholder { val highlight=androidx.compose.ui.grap
 }
 @Composable private fun ChecklistEditor(value:String,allowDone:Boolean,height:Dp,onClose:()->Unit,onSave:(String)->Unit){
     var items by remember{mutableStateOf(TaskChecklist.decode(value))};var input by remember{mutableStateOf("")}
-    AlertDialog(onDismissRequest=onClose,title={Text("Чек-лист")},text={Column(Modifier.heightIn(max=height).verticalScroll(rememberScrollState())){
+    DiaryDialog(onDismissRequest=onClose,title={Text("Чек-лист")},text={Column(Modifier.heightIn(max=height).verticalScroll(rememberScrollState())){
         items.forEach{item->key(item.id){Row(verticalAlignment=Alignment.CenterVertically){if(allowDone)Checkbox(item.done,{b->items=items.map{if(it.id==item.id)it.copy(done=b)else it}});Text(item.text,Modifier.weight(1f));TextButton(onClick={items=items.filterNot{it.id==item.id}}){Text("×")}}}}
         OutlinedTextField(input,{input=it.take(TaskChecklist.MAX_TEXT)},label={Text("Подзадача")},singleLine=true,modifier=Modifier.fillMaxWidth())
         Button(enabled=input.isNotBlank()&&items.size<TaskChecklist.MAX_ITEMS&&input.none{it.isISOControl()},onClick={items=items+TaskChecklist.newItem(input);input=""}){Text("Добавить")}
@@ -268,7 +267,7 @@ private object MaterialThemePlaceholder { val highlight=androidx.compose.ui.grap
                 finally{busy=false}
             }
         }
-        if(!showAttachments&&!delete)AlertDialog(onDismissRequest={finish()},title={Text("Заметки дня")},text={Column(Modifier.heightIn(max=height).verticalScroll(rememberScrollState())){
+        if(!showAttachments&&!delete)DiaryDialog(onDismissRequest={finish()},title={Text("Заметки дня")},text={Column(Modifier.heightIn(max=height).verticalScroll(rememberScrollState())){
             Row(verticalAlignment=Alignment.CenterVertically){TextButton(onClick={finish(day.minusDays(1))},enabled=!busy){Text("‹")};Text(day.label(),Modifier.weight(1f));TextButton(onClick={finish(day.plusDays(1))},enabled=!busy){Text("›")}}
             FieldRow("Вложения",attachments.count.toString()){if(!busy)showAttachments=true}
             RichEditor(draft,{schedule(it)},"Записи дня",4,!busy)
@@ -278,6 +277,6 @@ private object MaterialThemePlaceholder { val highlight=androidx.compose.ui.grap
             if(busy)LinearProgressIndicator(Modifier.fillMaxWidth())
         }},confirmButton={Button(onClick={finish()},enabled=!busy&&!attachments.busy){Text("Готово")}})
         if(showAttachments)AttachmentPanel(store,attachments,height,{showAttachments=false})
-        if(delete)AlertDialog(onDismissRequest={if(!busy)delete=false},title={Text("Удалить заметку и вложения?")},confirmButton={Button(onClick={finish(remove=true)},enabled=!busy){Text("Удалить")}},dismissButton={TextButton(onClick={delete=false},enabled=!busy){Text("Отмена")}})
+        if(delete)DiaryDialog(onDismissRequest={if(!busy)delete=false},title={Text("Удалить заметку и вложения?")},confirmButton={Button(onClick={finish(remove=true)},enabled=!busy){Text("Удалить")}},dismissButton={TextButton(onClick={delete=false},enabled=!busy){Text("Отмена")}})
     }
 }
