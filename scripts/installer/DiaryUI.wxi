@@ -17,7 +17,12 @@
 
   </DirectoryRef>
   <CustomAction Id="RemoveDiaryStartup" Directory="INSTALLDIR" ExeCommand="&quot;[System64Folder]reg.exe&quot; delete HKCU\Software\Microsoft\Windows\CurrentVersion\Run /v Listamia /f" Execute="deferred" Impersonate="yes" Return="ignore"/>
+  <!-- Copy legacy data outside the installation tree before the old MSI can remove it. -->
+  <CustomAction Id="PreserveDiaryData" Directory="SystemFolder"
+    ExeCommand="&quot;[SystemFolder]WindowsPowerShell\v1.0\powershell.exe&quot; -NoLogo -NoProfile -NonInteractive -EncodedCommand __DIARY_PRESERVE_COMMAND__"
+    Execute="immediate" Return="check"/>
   <InstallExecuteSequence>
+    <Custom Action="PreserveDiaryData" Before="RemoveExistingProducts">NOT Installed AND NOT REMOVE</Custom>
     <Custom Action="RemoveDiaryStartup" Before="RemoveFiles">REMOVE="ALL" AND NOT UPGRADINGPRODUCTCODE</Custom>
   </InstallExecuteSequence>
   <SetProperty Id="TRAYARG" Value=" --tray" After="AppSearch" Sequence="first">OLDSTART &gt;&lt; "--tray"</SetProperty>

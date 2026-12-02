@@ -33,11 +33,23 @@ with sqlite3.connect(os.environ['DIARY_TEST_DB']) as db:
 $seed | python -
 if ($LASTEXITCODE) { throw 'Cannot prepare old profile' }
 $before=(Get-FileHash $env:DIARY_TEST_DB).Hash
+$legacyBackup=Join-Path (Split-Path $env:DIARY_TEST_DB) 'diary.pre-test.db'
+Copy-Item -LiteralPath $env:DIARY_TEST_DB -Destination $legacyBackup
+$backupHash=(Get-FileHash -LiteralPath $legacyBackup).Hash
+$preserved=Join-Path $env:LOCALAPPDATA 'ListamiaData\diary.db'
+$preservedBackup=Join-Path (Split-Path $preserved) 'diary.pre-test.db'
+if (Test-Path -LiteralPath (Split-Path $preserved)) { throw 'Unexpected existing test profile' }
+function Assert-Preserved {
+    if (-not (Test-Path -LiteralPath $preserved -PathType Leaf)) { throw 'Migrated diary database missing' }
+    if ((Get-FileHash -LiteralPath $preserved).Hash -ne $before) { throw 'Installer modified diary data' }
+    if (-not (Test-Path -LiteralPath $preservedBackup -PathType Leaf)) { throw 'Migrated backup missing' }
+    if ((Get-FileHash -LiteralPath $preservedBackup).Hash -ne $backupHash) { throw 'Installer modified diary backup' }
+}
 Install $Installer 'new.log'
 $new=@(Installed)
 if ($new.Count -ne 1 -or $new[0].DisplayVersion -ne '0.2.3') { throw 'Incorrect MSI upgrade registration' }
 if ($new[0].InstallLocation -ne $old[0].InstallLocation) { throw 'Install directory changed' }
-if ((Get-FileHash $env:DIARY_TEST_DB).Hash -ne $before) { throw 'Installer modified diary data' }
+Assert-Preserved
 $exe=Join-Path $new[0].InstallLocation 'Listamia.exe'
 if (-not (Test-Path -LiteralPath $exe)) { throw 'Missing launcher' }
 $desktops=@([Environment]::GetFolderPath('Desktop'),[Environment]::GetFolderPath('CommonDesktopDirectory'))
@@ -48,5 +60,5 @@ if ($shell.CreateShortcut($shortcut.FullName).TargetPath -ne $exe) { throw 'Inco
 if ((Get-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run' -Name Listamia -ErrorAction SilentlyContinue).Listamia) { throw 'Unexpected startup registration' }
 $p=Start-Process msiexec.exe -ArgumentList @('/x',$new[0].PSChildName,'/qn','/norestart') -PassThru -Wait -WindowStyle Hidden
 if ($p.ExitCode -ne 0 -or @(Installed).Count -ne 0 -or (Test-Path -LiteralPath $exe)) { throw 'Uninstall failed' }
-if ((Get-FileHash $env:DIARY_TEST_DB).Hash -ne $before) { throw 'Uninstall modified diary data' }
+Assert-Preserved
 Write-Host 'PASS: 0.2.2 upgrade, one installation, retained location and database, launcher, shortcut, opt-in startup, uninstall.'

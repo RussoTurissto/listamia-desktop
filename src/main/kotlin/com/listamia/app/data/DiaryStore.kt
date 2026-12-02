@@ -271,9 +271,11 @@ class DiaryStore(private val path: Path) {
     }
     companion object {
         fun defaultPath(): Path {
-            val root = System.getenv("LOCALAPPDATA")?.takeIf { it.isNotBlank() }?.let { Path.of(it) }
-                ?: Path.of(System.getProperty("user.home"),".local","share")
-            return root.resolve("Listamia").resolve("diary.db")
+            // Never store user data in the jpackage installation directory.
+            val local = System.getenv("LOCALAPPDATA")?.takeIf { it.isNotBlank() }
+            val directory = if (local != null) Path.of(local, "ListamiaData")
+                else Path.of(System.getProperty("user.home"), ".local", "share", "Listamia")
+            return directory.resolve("diary.db")
         }
     }
 }
