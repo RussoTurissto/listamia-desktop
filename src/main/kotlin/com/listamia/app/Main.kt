@@ -72,6 +72,11 @@ private val dark = darkColorScheme(primary = Color(0xffafc59d), background = Col
 fun main(args: Array<String>) {
     // Let Skiko synchronize presentation with the active display.
     // No application FPS timer or constant repaint loop; keep the driver's fallback.
+    // DXGI frequently discards presents while resizing a swap chain. Keep the
+    // renderer override available for driver diagnostics and let Skiko handle fallback.
+    if (System.getProperty("os.name").startsWith("Windows") && System.getenv("SKIKO_RENDER_API").isNullOrBlank()) {
+        System.getProperties().putIfAbsent("skiko.renderApi", "OPENGL")
+    }
     System.setProperty("skiko.vsync.enabled", "true")
     System.setProperty("skiko.vsync.framelimit.fallback.enabled", "true")
     installWindowChrome()

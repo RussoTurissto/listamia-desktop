@@ -1,7 +1,10 @@
 param(
     [Parameter(Mandatory)][string]$Launcher,
     [Parameter(Mandatory)][string]$PresentMon,
-    [Parameter(Mandatory)][string]$OutputDirectory
+    [Parameter(Mandatory)][string]$OutputDirectory,
+    [switch]$RequestTraceConsent,
+    [switch]$SynchronizedResize,
+    [ValidateSet("DEFAULT","DIRECT3D","OPENGL")][string]$Renderer="DEFAULT"
 )
 $ErrorActionPreference = 'Stop'
 New-Item -ItemType Directory -Force $OutputDirectory | Out-Null
@@ -23,6 +26,9 @@ $cursor = [System.Windows.Forms.Cursor]::Position
 $info = [Diagnostics.ProcessStartInfo]::new((Resolve-Path $Launcher))
 $info.UseShellExecute = $false
 $info.Environment['LOCALAPPDATA'] = Join-Path $OutputDirectory 'profile'
+$options=@("-Dskiko.rendering.windows.waitForFrameVsyncOnRedrawImmediately="+$SynchronizedResize.IsPresent.ToString().ToLowerInvariant())
+if ($Renderer -ne 'DEFAULT') { $options += "-Dskiko.renderApi=$Renderer" }
+$info.Environment['JAVA_TOOL_OPTIONS']=($options -join ' ')
 $launcherProcess = [Diagnostics.Process]::Start($info)
 $app = $launcherProcess
 function Bounds {
@@ -33,8 +39,9 @@ function Bounds {
 function Capture([string]$name,[int]$seconds) {
     $csv=Join-Path $OutputDirectory ($name+'.csv')
     $p=[Diagnostics.ProcessStartInfo]::new($PresentMon)
-    $p.UseShellExecute=$false
-    $p.CreateNoWindow=$true
+    $p.UseShellExecute=$RequestTraceConsent.IsPresent -and $name -eq 'resize'
+    if ($p.UseShellExecute) { $p.Verb='runas'; $p.WindowStyle='Hidden' }
+    else { $p.CreateNoWindow=$true }
     foreach($arg in @('--process_id',$app.Id,'--session_name',("Diary"+$app.Id),'--output_file',$csv,'--timed',$seconds,'--terminate_after_timed','--no_console_stats','--v1_metrics')) {
         $p.ArgumentList.Add([string]$arg)
     }
@@ -57,15 +64,22 @@ try {
     Start-Sleep -Seconds 2
     $app.Refresh()
     $cpu=$app.TotalProcessorTime
+    $idleTime=[Diagnostics.Stopwatch]::StartNew()
     $idle=Capture 'idle' 4
     $idle.WaitForExit()
+    if ($idleTime.ElapsedMilliseconds -lt 4000) { Start-Sleep -Milliseconds (4000-$idleTime.ElapsedMilliseconds) }
+    $idleTime.Stop()
     $app.Refresh()
-    "Idle capture exit=$($idle.ExitCode), CPU seconds=$(($app.TotalProcessorTime-$cpu).TotalSeconds), working set MiB=$([math]::Round($app.WorkingSet64/1MB))"
+    "Idle capture exit=$($idle.ExitCode), CPU seconds=$(($app.TotalProcessorTime-$cpu).TotalSeconds) over $($idleTime.Elapsed.TotalSeconds) s, working set MiB=$([math]::Round($app.WorkingSet64/1MB))"
     $x=$bounds.Right-2
     $y=[int](($bounds.Top+$bounds.Bottom)/2)
-    $capture=Capture 'resize' 9
+    $capture=Capture 'resize' 10
+    $app.Refresh()
+    $busyCpu=$app.TotalProcessorTime
+    $busyTime=[Diagnostics.Stopwatch]::StartNew()
     Start-Sleep -Milliseconds 500
-    [void][DiaryPointer]::SetCursorPos($x,$y)
+    [void][DiaryPointer]::SetForegroundWindow($app.MainWindowHandle)
+    if (-not [DiaryPointer]::SetCursorPos($x,$y)) { throw "Windows rejected pointer input" }
     [DiaryPointer]::mouse_event(2,0,0,0,[UIntPtr]::Zero)
     try {
         for ($cycle=0; $cycle -lt 3; $cycle++) {
@@ -80,11 +94,17 @@ try {
             }
         }
     } finally { [DiaryPointer]::mouse_event(4,0,0,0,[UIntPtr]::Zero) }
+    $busyTime.Stop()
+    $app.Refresh()
+    "During drag: CPU seconds=$(($app.TotalProcessorTime-$busyCpu).TotalSeconds) over $($busyTime.Elapsed.TotalSeconds) s, working set MiB=$([math]::Round($app.WorkingSet64/1MB))"
     $capture.WaitForExit()
     "Resize capture exit=$($capture.ExitCode), measured right edge travel=$($bounds.Right-$narrow.Right) px"
     if ($bounds.Right-$narrow.Right -lt 300) { throw 'Window border did not follow input. Capture unsuitable for comparison.' }
     if ($capture.ExitCode -ne 0) { throw 'PresentMon capture failed' }
-    $frames=@(Import-Csv (Join-Path $OutputDirectory 'resize.csv') | Where-Object { [double]$_.MsBetweenDisplayChange -gt 0 } |
+    $all=@(Import-Csv (Join-Path $OutputDirectory 'resize.csv'))
+    $shown=@($all | Where-Object { $_.Dropped -eq '0' })
+    "Presents=$($all.Count), displayed=$($shown.Count), positive render samples=$(@($all | Where-Object { [double]$_.msGPUActive -gt 0 }).Count)"
+    $frames=@($shown | Where-Object { [double]$_.MsBetweenDisplayChange -gt 0 } |
         ForEach-Object { [double]$_.MsBetweenDisplayChange } | Sort-Object)
     if ($frames.Count -lt 30) { throw 'Insufficient displayed-frame samples' }
     foreach($p in @(50,95,99)) { "p$p = $($frames[[int][math]::Ceiling($frames.Count*$p/100)-1]) ms" }

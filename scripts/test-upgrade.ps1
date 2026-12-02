@@ -14,10 +14,12 @@ function Install([string]$file,[string]$log) {
     if (-not $p.WaitForExit(240000) -or $p.ExitCode -ne 0) { Get-Content "$dir\$log" -Tail 60; throw 'Installer failed' }
 }
 function Installed {
-    @(Get-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*' -ErrorAction SilentlyContinue | Where-Object DisplayName -eq Listamia)
+    $roots = @('HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*','HKLM:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*')
+    @(Get-ItemProperty $roots -ErrorAction SilentlyContinue | Where-Object DisplayName -eq Listamia)
 }
 Install $previous 'old.log'
 $old=@(Installed)
+Write-Host "Previous installation: $($old | Select-Object DisplayVersion,InstallLocation,PSChildName | ConvertTo-Json -Compress)"
 if ($old.Count -ne 1 -or $old[0].DisplayVersion -ne '0.2.2') { throw 'Expected one previous version' }
 $env:DIARY_TEST_DB=Join-Path $env:LOCALAPPDATA 'Listamia\diary.db'
 New-Item -ItemType Directory -Force (Split-Path $env:DIARY_TEST_DB) | Out-Null
@@ -38,7 +40,8 @@ if ($new[0].InstallLocation -ne $old[0].InstallLocation) { throw 'Install direct
 if ((Get-FileHash $env:DIARY_TEST_DB).Hash -ne $before) { throw 'Installer modified diary data' }
 $exe=Join-Path $new[0].InstallLocation 'Listamia.exe'
 if (-not (Test-Path -LiteralPath $exe)) { throw 'Missing launcher' }
-$shortcut=Get-ChildItem ([Environment]::GetFolderPath('Desktop')) -Filter 'Listamia.lnk' | Select-Object -First 1
+$desktops=@([Environment]::GetFolderPath('Desktop'),[Environment]::GetFolderPath('CommonDesktopDirectory'))
+$shortcut=Get-ChildItem $desktops -Filter 'Listamia.lnk' | Select-Object -First 1
 if (-not $shortcut) { throw 'Desktop shortcut missing' }
 $shell=New-Object -ComObject WScript.Shell
 if ($shell.CreateShortcut($shortcut.FullName).TargetPath -ne $exe) { throw 'Incorrect shortcut target' }

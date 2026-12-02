@@ -1,7 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <Include xmlns="http://schemas.microsoft.com/wix/2006/wi">
   <Property Id="OLDSTART"><RegistrySearch Id="ReadStart" Root="HKCU" Key="Software\Microsoft\Windows\CurrentVersion\Run" Name="Listamia" Type="raw"/></Property>
-  <Property Id="OLDLOCATION"><RegistrySearch Id="ReadLocation" Root="HKCU" Key="Software\Microsoft\Windows\CurrentVersion\Uninstall\[JP_UPGRADABLE_FOUND]" Name="InstallLocation" Type="raw" Win64="yes"/></Property>
+  <Property Id="OLDLOCATION"><RegistrySearch Id="ReadLocation" Root="HKCU" Key="Software\Microsoft\Windows\CurrentVersion\Uninstall\[JP_UPGRADABLE_FOUND]" Name="InstallLocation" Type="raw" Win64="yes"/>
+    <RegistrySearch Id="ReadMachineLocation" Root="HKLM" Key="Software\Microsoft\Windows\CurrentVersion\Uninstall\[JP_UPGRADABLE_FOUND]" Name="InstallLocation" Type="raw" Win64="yes"/></Property>
   <SetProperty Id="INSTALLDIR" Value="[OLDLOCATION]" After="AppSearch" Sequence="first">OLDLOCATION AND NOT INSTALLDIR</SetProperty>
   <SetProperty Id="AUTOSTART" Value="1" After="AppSearch" Sequence="first">OLDSTART AND NOT Installed</SetProperty>
   <Property Id="AUTOSTART" Secure="yes"/>
