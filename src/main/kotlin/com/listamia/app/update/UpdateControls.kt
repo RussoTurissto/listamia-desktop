@@ -4,6 +4,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
+import com.listamia.app.ui.DiaryDialog
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
@@ -52,7 +53,7 @@ internal fun UpdateControls(blocked: Boolean, onExit: () -> Unit, dialogHeight: 
     LaunchedEffect(Unit) { check(false) }
     content({ settings = true }, !downloading && !installing)
 
-    if (settings && !blocked && updateError == null) AlertDialog(
+    if (settings && !blocked && updateError == null) DiaryDialog(
         onDismissRequest = { settings = false },
         title = { Text("Обновления") },
         text = { Column(Modifier.heightIn(max=dialogHeight).verticalScroll(rememberScrollState()),verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -78,7 +79,7 @@ internal fun UpdateControls(blocked: Boolean, onExit: () -> Unit, dialogHeight: 
             showOffer = false
             if (old != null) scope.launch(Dispatchers.IO) { updater.discard(old) }
         }
-        AlertDialog(
+        DiaryDialog(
             onDismissRequest = { closeOffer() },
             title = { Text(if (ready == null) "Доступно обновление" else "Обновление проверено") },
             text = { Column(Modifier.heightIn(max=dialogHeight).verticalScroll(rememberScrollState()),verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -129,7 +130,7 @@ internal fun UpdateControls(blocked: Boolean, onExit: () -> Unit, dialogHeight: 
     }
 
     updateError?.let { message ->
-        if (!blocked) AlertDialog(onDismissRequest = { updateError = null },
+        if (!blocked) DiaryDialog(onDismissRequest = { updateError = null },
             title = { Text("Обновление не выполнено") }, text = { Column(Modifier.heightIn(max=dialogHeight).verticalScroll(rememberScrollState())) { Text(message) } },
             confirmButton = { TextButton(onClick = { updateError = null }) { Text("Закрыть") } })
     }

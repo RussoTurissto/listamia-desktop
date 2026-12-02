@@ -34,14 +34,9 @@ internal fun imagePreview(path:Path):ImageBitmap {
     }
 }
 @Composable private fun ChoiceField(title:String,selected:String,options:List<Pair<String,String>>,onChange:(String)->Unit) {
-    var open by remember{mutableStateOf(false)}
     Text(title,style=MaterialTheme.typography.labelLarge)
-    Box{
-        OutlinedButton(onClick={open=true},modifier=Modifier.fillMaxWidth()){
-            Text(options.firstOrNull{it.first==selected}?.second?:"Выбранное устройство недоступно",Modifier.weight(1f));Text("▾")
-        }
-        DropdownMenu(open,{open=false}){options.forEach{(id,label)->DropdownMenuItem(text={Text(label)},onClick={open=false;onChange(id)})}}
-    }
+    val current=options.firstOrNull{it.first==selected} ?: (selected to "Выбранное устройство недоступно")
+    DiaryDropdown(current,options,{it.second}) { onChange(it.first) }
 }
 @Composable internal fun DeviceSettingsDialog(store:DiaryStore,height:Dp,onClose:()->Unit) {
     var devices by remember{mutableStateOf(runCatching{Devices.read(store)}.getOrDefault(Devices()))}
@@ -64,7 +59,7 @@ internal fun imagePreview(path:Path):ImageBitmap {
             try{cameras=withContext(Dispatchers.IO){CameraService.list()};cameraError=null}catch(e:Exception){if(e is CancellationException)throw e;cameraError=e.message?:"Камеры недоступны"}
         }catch(e:Exception){if(e is CancellationException)throw e;error=e.message?:"Устройства недоступны"}finally{busy=false}
     }
-    if(!testMic&&!testCamera)AlertDialog(onDismissRequest={if(!busy)onClose()},title={Text("Устройства")},text={Column(Modifier.heightIn(max=height).verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(8.dp)){
+    if(!testMic&&!testCamera)DiaryDialog(onDismissRequest={if(!busy)onClose()},title={Text("Устройства")},text={Column(Modifier.heightIn(max=height).verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(8.dp)){
         ChoiceField("Микрофон",devices.microphone,microphones.map{it.id to it.name}){change(devices.copy(microphone=it))}
         ChoiceField("Качество записи",devices.rate.toString(),listOf("16000" to "16 кГц · компактная","44100" to "44,1 кГц · стандартная","48000" to "48 кГц · высокая")){change(devices.copy(rate=it.toInt()))}
         OutlinedButton(onClick={testMic=true},modifier=Modifier.fillMaxWidth(),enabled=!busy){Text("Проверить микрофон")}
@@ -111,7 +106,7 @@ internal fun imagePreview(path:Path):ImageBitmap {
             catch(e:Exception){if(e is CancellationException)throw e;session=null;error=e.message?:"Ошибка записи"}finally{busy=false}
         }
     }
-    AlertDialog(onDismissRequest={if(!busy)stop(false)},title={Text(if(testOnly)"Проверка микрофона"else"Записать голос")},text={Column(verticalArrangement=Arrangement.spacedBy(8.dp)){
+    DiaryDialog(onDismissRequest={if(!busy)stop(false)},title={Text(if(testOnly)"Проверка микрофона"else"Записать голос")},text={Column(verticalArrangement=Arrangement.spacedBy(8.dp)){
         Text("PCM WAV · "+devices.rate+" Гц · 16 бит")
         LinearProgressIndicator(progress={level.coerceIn(0f,1f)},modifier=Modifier.fillMaxWidth())
         Text("Запись: "+time/60+":"+String.format(java.util.Locale.ROOT,"%02d",time%60))
@@ -126,7 +121,7 @@ internal fun imagePreview(path:Path):ImageBitmap {
     var file by remember{mutableStateOf<Path?>(null)};var bitmap by remember{mutableStateOf<ImageBitmap?>(null)}
     var busy by remember{mutableStateOf(false)};var error by remember{mutableStateOf<String?>(null)}
     fun close(){file?.let{runCatching{Files.deleteIfExists(it)}};onClose()}
-    AlertDialog(onDismissRequest={if(!busy)close()},title={Text(if(testOnly)"Проверка камеры"else"Снимок с камеры")},text={Column(verticalArrangement=Arrangement.spacedBy(8.dp)){
+    DiaryDialog(onDismissRequest={if(!busy)close()},title={Text(if(testOnly)"Проверка камеры"else"Снимок с камеры")},text={Column(verticalArrangement=Arrangement.spacedBy(8.dp)){
         bitmap?.let{Image(it,contentDescription="Снимок камеры",modifier=Modifier.fillMaxWidth().height(180.dp),contentScale=ContentScale.Fit)}
         Text("Предпросмотр — пробный снимок, не непрерывное видео.",style=MaterialTheme.typography.bodySmall)
         OutlinedButton(onClick={
@@ -164,7 +159,7 @@ internal fun imagePreview(path:Path):ImageBitmap {
         finally{loading=false}
     }
     LaunchedEffect(clip){val c=clip?:return@LaunchedEffect;while(true){position=if(c.microsecondLength>0)c.microsecondPosition.toFloat()/c.microsecondLength else 0f;playing=c.isRunning;delay(150)}}
-    AlertDialog(onDismissRequest={if(!loading)onClose()},title={Text(name)},text={Column(Modifier.heightIn(max=height).verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(6.dp)){
+    DiaryDialog(onDismissRequest={if(!loading)onClose()},title={Text(name)},text={Column(Modifier.heightIn(max=height).verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(6.dp)){
         bitmap?.let{b->
             BoxWithConstraints(Modifier.fillMaxWidth().height(height.coerceAtMost(240.dp)).horizontalScroll(rememberScrollState()).verticalScroll(rememberScrollState())){
                 val width=280.dp*zoom

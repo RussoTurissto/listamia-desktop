@@ -456,7 +456,7 @@ private fun WindowScope.Diary(store: DiaryStore, windowState: WindowState, onExi
     val dateTitle = remember(selected) { selected.format(dateFormat).replaceFirstChar { it.titlecase(ru) } }
     val coverBrush = remember { Brush.linearGradient(listOf(Color(0xff435b43),Color(0xff819477))) }
     MaterialTheme(colorScheme = if(darkMode) dark else light) {
-      CompositionLocalProvider(LocalAppearance provides effectiveAppearance) {
+      CompositionLocalProvider(LocalAppearance provides effectiveAppearance, LocalDiaryDialogSize provides windowState.size) {
         val grid = paperGrid()
         CompositionLocalProvider(LocalGrid provides grid) {
         // Updater and editor state live above adaptive layout branches.
@@ -544,7 +544,8 @@ private fun WindowScope.Diary(store: DiaryStore, windowState: WindowState, onExi
                 if (visible > 0.001f || !compact || drawerOpen) {
                     Box(Modifier.offset { IntOffset((-sideWidth.toPx()*(1f-visible)).toInt(),0) }
                         .width(sideWidth).fillMaxHeight().clip(RoundedCornerShape(14.dp)).background(MaterialTheme.colorScheme.surface)) {
-                        Column(Modifier.fillMaxSize().verticalScroll(sidebarScroll).padding(12.dp),
+                        Column(Modifier.fillMaxSize().padding(12.dp)) {
+                          Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(sidebarScroll),
                             verticalArrangement=Arrangement.spacedBy(10.dp)) {
                             if (compact) TextButton(onClick={ drawerOpen=false }) { Text("Закрыть меню") }
                             CalendarPane(month,selected,{ month=it },{ select(it); if(compact) drawerOpen=false })
@@ -552,7 +553,10 @@ private fun WindowScope.Diary(store: DiaryStore, windowState: WindowState, onExi
                             Button(onClick={ select(LocalDate.now()); drawerOpen=false },modifier=Modifier.fillMaxWidth()) { Text("Сегодня") }
                             OutlinedButton(onClick={ creating=true; drawerOpen=false },modifier=Modifier.fillMaxWidth()) { Text("＋ Задача") }
                             OutlinedButton(onClick={ editingNote=true; drawerOpen=false },modifier=Modifier.fillMaxWidth()) { Text("Заметка дня") }
-                            OutlinedButton(onClick={ drawerOpen=false; settingsOpen=true },modifier=Modifier.fillMaxWidth(),enabled=updatesEnabled) { Text("Настройки") }
+                          }
+                          HorizontalDivider(Modifier.padding(top=6.dp,bottom=4.dp))
+                          SettingsGear(enabled=updatesEnabled,onClick={drawerOpen=false;settingsOpen=true},
+                              modifier=Modifier.align(Alignment.CenterHorizontally))
                         }
                     }
                 }
@@ -577,14 +581,14 @@ private fun WindowScope.Diary(store: DiaryStore, windowState: WindowState, onExi
             onClose = { attempt{refresh()}; editingNote=false },
             onDay = { day -> select(day); attempt{refresh()} })
         if(showReminders&&reminderMessages.isNotEmpty()&&!creating&&editor==null&&!editingNote&&!settingsOpen&&!devicesOpen&&deleting==null&&error==null) {
-            AlertDialog(onDismissRequest=dismissReminders,title={Text("Напоминания")},
+            DiaryDialog(onDismissRequest=dismissReminders,title={Text("Напоминания")},
                 text={Column(Modifier.heightIn(max=dialogHeight).verticalScroll(rememberScrollState())){reminderMessages.forEach{Text(it)}}},
                 confirmButton={TextButton(onClick=dismissReminders){Text("Закрыть")}})
         }
-        deleting?.let { task -> AlertDialog(onDismissRequest = { deleting = null },title = { Text("Удалить задачу?") },
+        deleting?.let { task -> DiaryDialog(onDismissRequest = { deleting = null },title = { Text("Удалить задачу?") },
             text = { Column(Modifier.heightIn(max=dialogHeight).verticalScroll(rememberScrollState())) { Text(task.title) } },confirmButton = { Button(onClick = { attempt { store.delete(task); refresh(); deleting = null } }) { Text("Удалить") } },
             dismissButton = { TextButton(onClick = { deleting = null }) { Text("Отмена") } }) }
-        error?.let { message -> AlertDialog(onDismissRequest = { error = null },title = { Text("Ошибка") },
+        error?.let { message -> DiaryDialog(onDismissRequest = { error = null },title = { Text("Ошибка") },
             text = { Column(Modifier.heightIn(max=dialogHeight).verticalScroll(rememberScrollState())) { Text(message) } },confirmButton = { TextButton(onClick = { error = null }) { Text("Закрыть") } }) }
         }
       }

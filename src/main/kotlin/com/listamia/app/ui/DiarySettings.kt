@@ -43,15 +43,7 @@ internal fun HeaderArtwork(header: DiaryHeader, paper: Color, modifier: Modifier
 
 @Composable
 internal fun HeaderSettings(a: Appearance, onChange:(Appearance)->Unit) {
-    var expanded by remember { mutableStateOf(false) }
-    Box {
-        OutlinedButton(onClick={expanded=true}) { Text(a.header.label) }
-        DropdownMenu(expanded,{expanded=false}) {
-            DiaryHeader.entries.forEach { header -> DropdownMenuItem({Text(header.label)}, {
-                onChange(a.copy(header=header)); expanded=false
-            }) }
-        }
-    }
+    DiaryDropdown(a.header,DiaryHeader.entries,{it.label}) { onChange(a.copy(header=it)) }
     if (a.header != DiaryHeader.NONE) {
         HeaderArtwork(a.header, Color(if(a.dark)a.paper.dark else a.paper.light), Modifier.fillMaxWidth().height(80.dp))
         HeaderHeight.entries.forEach { h ->
@@ -84,7 +76,7 @@ internal fun CategorySettings(store: DiaryStore, categories: List<DiaryCategory>
     editing?.let { category ->
         var title by remember(category) { mutableStateOf(category.title) }
         var hex by remember(category) { mutableStateOf(category.color?.let { "%06X".format(it and 0xffffff) }.orEmpty()) }
-        AlertDialog(onDismissRequest={editing=null}, title={Text("Категория")}, text={Column {
+        DiaryDialog(onDismissRequest={editing=null}, title={Text("Категория")}, text={Column {
             OutlinedTextField(title,{title=it.take(40)},readOnly=category.builtIn,label={Text("Название")},singleLine=true)
             OutlinedTextField(hex,{hex=it.removePrefix("#").take(6)},label={Text("Цвет HEX")},singleLine=true)
             if (!category.builtIn && category in categories) TextButton(onClick={removing=category; editing=null}) { Text("Удалить категорию") }
@@ -96,15 +88,9 @@ internal fun CategorySettings(store: DiaryStore, categories: List<DiaryCategory>
     removing?.let { category ->
         val count=remember(category) { store.tasks().count { it.customCategoryId==category.id } }
         var target by remember(category) { mutableStateOf(categories.first { it.id=="PERSONAL" }) }
-        var expanded by remember { mutableStateOf(false) }
-        AlertDialog(onDismissRequest={removing=null}, title={Text("Удалить «" + category.title + "»?")}, text={Column {
+        DiaryDialog(onDismissRequest={removing=null}, title={Text("Удалить «" + category.title + "»?")}, text={Column {
             Text("Связанных задач: " + count + ". Перенести в категорию")
-            Box {
-                OutlinedButton(onClick={expanded=true}) { Text(target.title) }
-                DropdownMenu(expanded,{expanded=false}) { categories.filter { it.id!=category.id }.forEach { item ->
-                    DropdownMenuItem({Text(item.title)},{target=item;expanded=false})
-                } }
-            }
+            DiaryDropdown(target,categories.filter { it.id!=category.id },{it.title}) { target=it }
             error?.let { Text(it,color=MaterialTheme.colorScheme.error) }
         }}, confirmButton={TextButton(onClick={applyChange { store.removeCategory(category.id,target) }}) { Text("Удалить") }},
             dismissButton={TextButton(onClick={removing=null}) { Text("Отмена") }})
