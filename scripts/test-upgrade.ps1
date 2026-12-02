@@ -55,7 +55,7 @@ function Assert-Preserved {
 }
 Install $Installer 'new.log'
 $new=@(Installed)
-if ($new.Count -ne 1 -or $new[0].DisplayVersion -ne '0.2.3') { throw 'Incorrect MSI upgrade registration' }
+if ($new.Count -ne 1 -or $new[0].DisplayVersion -ne '0.2.4') { throw 'Incorrect MSI upgrade registration' }
 if ($new[0].InstallLocation -ne $old[0].InstallLocation) { throw 'Install directory changed' }
 Assert-Preserved
 $migrationLog=Join-Path $env:LOCALAPPDATA 'ListamiaData-migration.log'

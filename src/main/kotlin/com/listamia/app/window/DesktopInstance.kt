@@ -16,12 +16,14 @@ internal class DesktopInstance private constructor(
     private val channel: FileChannel,
     private val lock: FileLock
 ) : AutoCloseable {
-    suspend fun listen(restore: () -> Unit) {
+    suspend fun listen(restore: () -> Unit, closeForUpdate:()->Unit) {
         val request = directory.resolve("show-window.request")
+        val shutdown = directory.resolve("close-for-update.request")
         directory.fileSystem.newWatchService().use { watcher ->
             directory.register(watcher, ENTRY_CREATE)
             while (true) {
                 // Check after registration, including requests made during startup.
+                if (Files.deleteIfExists(shutdown)) closeForUpdate()
                 if (Files.deleteIfExists(request)) restore()
                 val key = runInterruptible(Dispatchers.IO) { watcher.take() }
                 key.pollEvents()
@@ -40,7 +42,10 @@ internal class DesktopInstance private constructor(
             val channel = FileChannel.open(directory.resolve("instance.lock"), CREATE, WRITE)
             try {
                 val lock = channel.tryLock()
-                if (lock != null) return DesktopInstance(directory, channel, lock)
+                if (lock != null) {
+                    Files.deleteIfExists(directory.resolve("close-for-update.request"))
+                    return DesktopInstance(directory, channel, lock)
+                }
                 // Concurrent shortcuts may share one pending request.
                 try { if (showExisting) Files.createFile(directory.resolve("show-window.request")) }
                 catch (_: java.nio.file.FileAlreadyExistsException) { }

@@ -43,13 +43,21 @@ internal static class PreserveDiary
             return BitConverter.ToString(sha.ComputeHash(stream));
     }
 
-    private static void CopyProfile(string root, string install)
+    private static void CopyProfile(string root, string install, string previousVersion)
     {
         string legacy = Path.Combine(root, "Listamia");
         string destination = Path.Combine(root, "ListamiaData");
         // Installer and profile must never be nested, even for custom install directories.
         if (ContainsPath(install, destination) || ContainsPath(destination, install))
             throw new InvalidOperationException("Installation directory overlaps diary data");
+        // A 0.2.3 or newer profile is already outside the installation tree.
+        // Never compare an actively used current database to a stale legacy copy.
+        Version old;
+        if (Version.TryParse(previousVersion, out old) && old >= new Version(0,2,3) && Directory.Exists(destination))
+        {
+            RejectLink(destination);
+            return;
+        }
         if (!Directory.Exists(legacy)) return;
         RejectLink(legacy);
         if (!Directory.GetFiles(legacy).Any(ProfileFile)) return;
@@ -103,13 +111,14 @@ internal static class PreserveDiary
         string log = null;
         try
         {
-            if (args.Length != 2) throw new ArgumentException("Expected profile root and install directory");
+            if (args.Length != 3) throw new ArgumentException("Expected profile root, install directory, and previous version");
             string root = Canonical(args[0]);
             string currentUserRoot = Canonical(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData));
             // Never run migration against a different Windows account.
             if (!Same(root, currentUserRoot)) throw new InvalidOperationException("Installer user profile mismatch");
             log = Path.Combine(root, "ListamiaData-migration.log");
-            CopyProfile(root, Canonical(args[1]));
+            if (DiaryShutdown.IsRunning(root)) throw new IOException("Listamia is still running; close it before updating");
+            CopyProfile(root, Canonical(args[1]), args[2]);
             File.WriteAllText(log, "PASS: profile preservation completed");
             return 0;
         }

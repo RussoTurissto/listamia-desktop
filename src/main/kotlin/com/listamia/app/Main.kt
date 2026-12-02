@@ -103,6 +103,7 @@ private fun launchDiary(instance: DesktopInstance, smoke: Boolean, startHidden: 
         width = geometry.width.dp, height = geometry.height.dp
     )
     var visible by remember { mutableStateOf(!startHidden || store == null) }
+    var canExitForUpdate by remember { mutableStateOf(store == null) }
     var frame by remember { mutableStateOf<java.awt.Frame?>(null) }
     var tray by remember { mutableStateOf<DesktopTray?>(null) }
     var reminderMessages by remember { mutableStateOf(emptyList<String>()) }
@@ -127,7 +128,7 @@ private fun launchDiary(instance: DesktopInstance, smoke: Boolean, startHidden: 
         if (installed == null) visible = true
         onDispose { installed?.close() }
     }
-    LaunchedEffect(instance) { instance.listen(::restore) }
+    LaunchedEffect(instance) { instance.listen(::restore) { if(canExitForUpdate) exitApplication() else restore() } }
     if (store != null) RunningReminders(store) { messages ->
         reminderMessages = (reminderMessages + messages).takeLast(20)
         tray?.notify(messages)
@@ -139,7 +140,7 @@ private fun launchDiary(instance: DesktopInstance, smoke: Boolean, startHidden: 
             MaterialTheme { Surface(Modifier.fillMaxSize()) { Box(contentAlignment = Alignment.Center) {
                 Column(horizontalAlignment=Alignment.CenterHorizontally) { Text("Не удалось открыть ежедневник.\n" + (opened.exceptionOrNull()?.message ?: "Ошибка базы данных")); Button(onClick=::exitApplication){Text("Закрыть")} }
             } } }
-        } else Diary(store, state, onExit = ::exitApplication, reminderMessages = reminderMessages,
+        } else Diary(store, state, onExit = ::exitApplication, onUpdateExitAllowed={canExitForUpdate=it}, reminderMessages = reminderMessages,
             showReminders = visible && !state.isMinimized, dismissReminders = { reminderMessages = emptyList() },
             drawTimings = drawTimes, onResizeObserved = if(smoke) { value -> observed = value } else null, smokeAppearance=smokeAppearance)
         if(smoke && report != null) {
@@ -411,7 +412,7 @@ private class FrameTimings {
 private data class ResizeObservation(val width:Float,val height:Float,val mode:WindowMode,val dock:Float,val appearance:Appearance,val pitch:Int,val row:Int)
 
 @Composable
-private fun WindowScope.Diary(store: DiaryStore, windowState: WindowState, onExit: () -> Unit, reminderMessages:List<String>, showReminders:Boolean, dismissReminders:()->Unit, drawTimings: FrameTimings?, onResizeObserved: ((ResizeObservation)->Unit)? = null, smokeAppearance:Appearance?=null) {
+private fun WindowScope.Diary(store: DiaryStore, windowState: WindowState, onExit: () -> Unit, onUpdateExitAllowed:(Boolean)->Unit, reminderMessages:List<String>, showReminders:Boolean, dismissReminders:()->Unit, drawTimings: FrameTimings?, onResizeObserved: ((ResizeObservation)->Unit)? = null, smokeAppearance:Appearance?=null) {
     var selected by remember { mutableStateOf(LocalDate.now()) }
     var month by remember { mutableStateOf(YearMonth.from(selected)) }
     var categories by remember(store) { mutableStateOf(store.categories()) }
@@ -464,6 +465,7 @@ private fun WindowScope.Diary(store: DiaryStore, windowState: WindowState, onExi
             blocked = creating || editor != null || editingNote || deleting != null || error != null || settingsOpen || devicesOpen || reminderMessages.isNotEmpty(),
             onExit = onExit, dialogHeight = dialogHeight
         ) { openUpdates, updatesEnabled ->
+        SideEffect { onUpdateExitAllowed(updatesEnabled && !creating && editor==null && !editingNote && deleting==null && error==null && !settingsOpen && !devicesOpen) }
         val frameProbe = if (drawTimings == null) Modifier else Modifier.drawWithContent {
             val start = System.nanoTime()
             drawContent()

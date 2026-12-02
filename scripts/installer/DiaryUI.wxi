@@ -1,5 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <Include xmlns="http://schemas.microsoft.com/wix/2006/wi">
+  <Property Id="OLDVERSION"><RegistrySearch Id="ReadOldVersion" Root="HKCU" Key="Software\Microsoft\Windows\CurrentVersion\Uninstall\[JP_UPGRADABLE_FOUND]" Name="DisplayVersion" Type="raw" Win64="yes"/></Property>
   <Property Id="OLDSTART"><RegistrySearch Id="ReadStart" Root="HKCU" Key="Software\Microsoft\Windows\CurrentVersion\Run" Name="Listamia" Type="raw"/></Property>
   <Property Id="OLDLOCATION"><RegistrySearch Id="ReadLocation" Root="HKCU" Key="Software\Microsoft\Windows\CurrentVersion\Uninstall\[JP_UPGRADABLE_FOUND]" Name="InstallLocation" Type="raw" Win64="yes"/>
     <RegistrySearch Id="ReadMachineLocation" Root="HKLM" Key="Software\Microsoft\Windows\CurrentVersion\Uninstall\[JP_UPGRADABLE_FOUND]" Name="InstallLocation" Type="raw" Win64="yes"/></Property>
@@ -20,13 +21,14 @@
   <!-- Copy legacy data outside the installation tree before the old MSI can remove it. -->
   <Binary Id="DiaryProfileMigration" SourceFile="__DIARY_PRESERVE_EXE__"/>
   <CustomAction Id="PreserveDiaryData" BinaryKey="DiaryProfileMigration"
-    ExeCommand="&quot;[LocalAppDataFolder].&quot; &quot;[INSTALLDIR].&quot;"
+    ExeCommand="&quot;[LocalAppDataFolder].&quot; &quot;[INSTALLDIR].&quot; &quot;[OLDVERSION]&quot;"
     Execute="immediate" Return="check"/>
   <InstallExecuteSequence>
     <Custom Action="PreserveDiaryData" Before="RemoveExistingProducts">NOT Installed AND NOT REMOVE</Custom>
     <Custom Action="RemoveDiaryStartup" Before="RemoveFiles">REMOVE="ALL" AND NOT UPGRADINGPRODUCTCODE</Custom>
   </InstallExecuteSequence>
   <SetProperty Id="TRAYARG" Value=" --tray" After="AppSearch" Sequence="first">OLDSTART &gt;&lt; "--tray"</SetProperty>
+  <Binary Id="DiaryBanner" SourceFile="__DIARY_BANNER_BMP__"/>
   <Binary Id="DiaryLogo" SourceFile="$(var.JpConfigDir)/diary-logo.bmp"/>
   <UIRef Id="WixUI_Common"/>
   <UI>
