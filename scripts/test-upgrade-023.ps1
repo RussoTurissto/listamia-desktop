@@ -15,9 +15,15 @@ function Install([string]$file,[string]$log,[int]$expected=0) {
     $info.UseShellExecute=$false
     foreach($arg in @('/qn','/norestart','/L*v',"$dir\$log")) { $info.ArgumentList.Add($arg) }
     $p=[Diagnostics.Process]::Start($info)
+    $setupTrace=Join-Path ([IO.Path]::GetTempPath()) ("ListamiaSetup-"+$p.Id+".log")
     try {
-        if (-not $p.WaitForExit(240000)) { throw 'Installer timed out' }
+        if (-not $p.WaitForExit(240000)) {
+            if(Test-Path -LiteralPath $setupTrace) { Get-Content -LiteralPath $setupTrace | Write-Host }
+            if(Test-Path -LiteralPath "$dir\$log") { Get-Content -LiteralPath "$dir\$log" -Tail 100 | Write-Host }
+            throw 'Installer timed out'
+        }
         if ($p.ExitCode -ne $expected) {
+            if(Test-Path -LiteralPath $setupTrace) { Get-Content -LiteralPath $setupTrace | Write-Host }
             if(Test-Path -LiteralPath "$dir\$log") { Get-Content -LiteralPath "$dir\$log" -Tail 100 | Write-Host }
             throw "Installer exit $($p.ExitCode), expected $expected"
         }

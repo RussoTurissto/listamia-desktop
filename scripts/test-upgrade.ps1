@@ -11,6 +11,7 @@ function Install([string]$file,[string]$log) {
     $info.UseShellExecute=$false
     foreach($arg in @('/qn','/norestart','/L*v',"$dir\$log")) { $info.ArgumentList.Add($arg) }
     $p=[Diagnostics.Process]::Start($info)
+    $setupTrace=Join-Path ([IO.Path]::GetTempPath()) ("ListamiaSetup-"+$p.Id+".log")
     if (-not $p.WaitForExit(240000) -or $p.ExitCode -ne 0) {
         if (Test-Path -LiteralPath "$dir\$log") {
             Select-String -LiteralPath "$dir\$log" -Pattern 'Return value 3|PreserveDiaryData|CustomAction.*returned|Error [0-9]{4}' -Context 6,8 | Select-Object -Last 12 | Out-Host
@@ -18,6 +19,9 @@ function Install([string]$file,[string]$log) {
         }
         $migrationLog=Join-Path $env:LOCALAPPDATA 'ListamiaData-migration.log'
         if (Test-Path -LiteralPath $migrationLog) { Get-Content -LiteralPath $migrationLog | Write-Host }
+        if (Test-Path -LiteralPath $setupTrace) { Get-Content -LiteralPath $setupTrace | Write-Host }
+        Get-CimInstance Win32_Process -Filter "Name='msiexec.exe' OR Name='Listamia.exe'" | Select-Object Name,ProcessId,ParentProcessId | Format-Table | Out-Host
+        if(-not $p.HasExited) { $p.Kill($true); [void]$p.WaitForExit(15000) }
         throw 'Installer failed'
     }
 }

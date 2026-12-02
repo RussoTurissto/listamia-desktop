@@ -46,17 +46,18 @@ $fragment=$fragment.Replace('__DIARY_PRESERVE_EXE__',[Security.SecurityElement]:
 $template=$template.Replace('!(loc.MainFeatureTitle)','!(loc.Diary.MainFeatureTitle)').Replace('!(loc.DowngradeErrorMessage)','!(loc.Diary.DowngradeErrorMessage)').Replace('!(loc.DisallowUpgradeErrorMessage)','!(loc.Diary.DisallowUpgradeErrorMessage)')
 $template=$template.Replace('<UIRef Id="JpUI"/>',$fragment)
 $template=$template.Replace('<ComponentGroupRef Id="Files"/>','<ComponentGroupRef Id="Files"/><ComponentRef Id="DiaryStartup"/>')
+$template=$template.Replace('$(var.JpAppDescription)','Личный ежедневник')
 $template=$template.Replace('JpProductLanguage=1033','JpProductLanguage=1049').Replace('<Product','<Product Codepage="1251"').Replace('<Package','<Package SummaryCodepage="1251"')
 [IO.File]::WriteAllText("$resources\main.wxs",$template)
 $msiDir=Join-Path $Work 'msi'
 New-Item -ItemType Directory -Force $msiDir | Out-Null
-& "$jdk\bin\jpackage.exe" --verbose --type msi --name Listamia --app-image $Image --dest $msiDir --app-version 0.2.4 --icon "$root\assets\listamia.ico" --vendor Listamia --description 'Личный ежедневник' --win-menu --win-menu-group Listamia --win-shortcut --win-shortcut-prompt --win-per-user-install --win-upgrade-uuid 'a9152aa0-5878-47d1-9799-72c1c06ff90a' --resource-dir $resources --temp "$Work\build"
+& "$jdk\bin\jpackage.exe" --verbose --type msi --name Listamia --app-image $Image --dest $msiDir --app-version 0.2.4 --icon "$root\assets\listamia.ico" --vendor Listamia --description 'Listamia personal diary' --win-menu --win-menu-group Listamia --win-shortcut --win-shortcut-prompt --win-per-user-install --win-upgrade-uuid 'a9152aa0-5878-47d1-9799-72c1c06ff90a' --resource-dir $resources --temp "$Work\build"
 if ($LASTEXITCODE) { throw "Не удалось создать установщик. Код $LASTEXITCODE" }
 
 $msi=@(Get-ChildItem -LiteralPath $msiDir -Filter *.msi -File)
 if ($msi.Count -ne 1) { throw 'Expected exactly one MSI package' }
 $setup=Join-Path $Destination 'Listamia.exe'
-& $compiler /nologo /codepage:65001 /target:winexe /platform:anycpu /optimize+ /warnaserror+ /reference:System.Windows.Forms.dll "/win32icon:$root\assets\listamia.ico" "/resource:$($msi[0].FullName),Listamia.msi" "/out:$setup" "$PSScriptRoot\installer\Setup.cs" "$PSScriptRoot\installer\DiaryShutdown.cs"
+& $compiler /nologo /codepage:65001 /target:winexe /platform:x64 /optimize+ /warnaserror+ /reference:System.Windows.Forms.dll "/win32icon:$root\assets\listamia.ico" "/resource:$($msi[0].FullName),Listamia.msi" "/out:$setup" "$PSScriptRoot\installer\Setup.cs" "$PSScriptRoot\installer\DiaryShutdown.cs"
 if ($LASTEXITCODE -ne 0 -or -not (Test-Path -LiteralPath $setup -PathType Leaf)) { throw 'Setup bootstrap compilation failed' }
 $metadata=[Diagnostics.FileVersionInfo]::GetVersionInfo($setup)
 if ($metadata.FileDescription -ne 'Установка Листамии') { throw 'Incorrect localized installer metadata' }
