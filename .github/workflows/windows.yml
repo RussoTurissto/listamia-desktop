@@ -76,7 +76,7 @@ jobs:
       - name: Check signing script syntax
         shell: pwsh
         run: |
-          foreach ($script in @('scripts/new-windows-certificate.ps1','scripts/sign-windows.ps1','scripts/package-windows.ps1','scripts/test-upgrade.ps1','scripts/installer/PreserveDiary.ps1','src/main/resources/media/camera.ps1')) {
+          foreach ($script in @('scripts/new-windows-certificate.ps1','scripts/sign-windows.ps1','scripts/package-windows.ps1','scripts/test-upgrade.ps1','src/main/resources/media/camera.ps1')) {
             $tokens = $null
             $errors = $null
             [void][System.Management.Automation.Language.Parser]::ParseFile((Resolve-Path $script).Path,[ref]$tokens,[ref]$errors)

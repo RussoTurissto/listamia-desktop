@@ -11,7 +11,15 @@ function Install([string]$file,[string]$log) {
     $info.UseShellExecute=$false
     foreach($arg in @('/qn','/norestart','/L*v',"$dir\$log")) { $info.ArgumentList.Add($arg) }
     $p=[Diagnostics.Process]::Start($info)
-    if (-not $p.WaitForExit(240000) -or $p.ExitCode -ne 0) { Get-Content "$dir\$log" -Tail 60; throw 'Installer failed' }
+    if (-not $p.WaitForExit(240000) -or $p.ExitCode -ne 0) {
+        if (Test-Path -LiteralPath "$dir\$log") {
+            Select-String -LiteralPath "$dir\$log" -Pattern 'Return value 3|PreserveDiaryData|CustomAction.*returned|Error [0-9]{4}' -Context 6,8 | Select-Object -Last 12 | Out-Host
+            Get-Content -LiteralPath "$dir\$log" -Tail 60
+        }
+        $migrationLog=Join-Path $env:LOCALAPPDATA 'ListamiaData-migration.log'
+        if (Test-Path -LiteralPath $migrationLog) { Get-Content -LiteralPath $migrationLog | Write-Host }
+        throw 'Installer failed'
+    }
 }
 function Installed {
     $roots = @('HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*','HKLM:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*')
@@ -50,6 +58,9 @@ $new=@(Installed)
 if ($new.Count -ne 1 -or $new[0].DisplayVersion -ne '0.2.3') { throw 'Incorrect MSI upgrade registration' }
 if ($new[0].InstallLocation -ne $old[0].InstallLocation) { throw 'Install directory changed' }
 Assert-Preserved
+$migrationLog=Join-Path $env:LOCALAPPDATA 'ListamiaData-migration.log'
+if (-not (Test-Path -LiteralPath $migrationLog) -or (Get-Content -Raw -LiteralPath $migrationLog) -notlike 'PASS:*') { throw 'Profile migration helper did not report success' }
+Get-Content -LiteralPath $migrationLog | Write-Host
 $exe=Join-Path $new[0].InstallLocation 'Listamia.exe'
 if (-not (Test-Path -LiteralPath $exe)) { throw 'Missing launcher' }
 $desktops=@([Environment]::GetFolderPath('Desktop'),[Environment]::GetFolderPath('CommonDesktopDirectory'))

@@ -25,10 +25,15 @@ Copy-Item -LiteralPath "$PSScriptRoot\installer\ru.wxl" -Destination $resources
 $fragment=Get-Content -Raw -Encoding utf8 -LiteralPath "$PSScriptRoot\installer\DiaryUI.wxi"
 $fragment=$fragment.Substring($fragment.IndexOf('<Property'),$fragment.LastIndexOf('</Include>')-$fragment.IndexOf('<Property'))
 $fragment=$fragment.Replace('$(var.JpConfigDir)/diary-logo.bmp',[Security.SecurityElement]::Escape("$resources\diary-logo.bmp"))
-$preserve=Get-Content -Raw -Encoding utf8 -LiteralPath "$PSScriptRoot\installer\PreserveDiary.ps1"
-$encoded=[Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($preserve))
-if (-not $fragment.Contains('__DIARY_PRESERVE_COMMAND__')) { throw 'Missing profile preservation action' }
-$fragment=$fragment.Replace('__DIARY_PRESERVE_COMMAND__',$encoded)
+# Windows 10/11 includes .NET Framework 4.x. Compile a standalone MSI helper.
+# Its executable is embedded in the MSI Binary table, not a long CustomAction command.
+$compiler=Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'
+$helper=Join-Path $resources 'PreserveDiary.exe'
+if (-not (Test-Path -LiteralPath $compiler -PathType Leaf)) { throw 'Windows .NET Framework C# compiler not found' }
+& $compiler /nologo /target:winexe /platform:anycpu /optimize+ /warnaserror+ "/out:$helper" "$PSScriptRoot\installer\PreserveDiary.cs"
+if ($LASTEXITCODE -ne 0 -or -not (Test-Path -LiteralPath $helper -PathType Leaf)) { throw 'Profile migration helper compilation failed' }
+if (-not $fragment.Contains('__DIARY_PRESERVE_EXE__')) { throw 'Missing profile preservation action' }
+$fragment=$fragment.Replace('__DIARY_PRESERVE_EXE__',[Security.SecurityElement]::Escape($helper))
 $template=$template.Replace('!(loc.MainFeatureTitle)','!(loc.Diary.MainFeatureTitle)').Replace('!(loc.DowngradeErrorMessage)','!(loc.Diary.DowngradeErrorMessage)').Replace('!(loc.DisallowUpgradeErrorMessage)','!(loc.Diary.DisallowUpgradeErrorMessage)')
 $template=$template.Replace('<UIRef Id="JpUI"/>',$fragment)
 $template=$template.Replace('<ComponentGroupRef Id="Files"/>','<ComponentGroupRef Id="Files"/><ComponentRef Id="DiaryStartup"/>')
