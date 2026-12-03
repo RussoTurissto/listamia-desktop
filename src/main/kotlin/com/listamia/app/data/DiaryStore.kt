@@ -375,7 +375,7 @@ class DiaryStore(private val path: Path) {
                     // A generated instance can be removed only if its original series
                     // still produces that instance and no attachment would be lost.
                     val before = change.visibleBefore
-                    val series = current[before.seriesId]
+                    val series = before.seriesId?.let(current::get)
                     val occurrence = before.occurrenceDay
                     require(series != null && occurrence != null &&
                         Recurrence.matches(series,LocalDate.ofEpochDay(occurrence)) &&

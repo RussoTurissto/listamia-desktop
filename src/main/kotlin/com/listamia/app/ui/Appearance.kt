@@ -325,7 +325,7 @@ internal fun annotated(value:String,highlight:Color=Color(0xFFDBC36A)):Annotated
     }
     val target=colorTarget
     val targetSection=HeadingSection.entries.firstOrNull{it.name==target}
-    val options=listOf("Бумага и блокнот","Шрифты записей","Шрифты заголовков","Цвет чернил","Цвет заголовков","Тема приложения","Верхняя заставка","Категории задач","Запуск приложения","Устройства","Резервные копии","Обновления") +
+    val options=listOf("Бумага и блокнот","Шрифты записей","Шрифты заголовков","Цвет чернил","Цвет заголовков","Тема приложения","Верхняя заставка","Категории задач","Уведомления","Запуск приложения","Устройства","Резервные копии","Обновления") +
         listOfNotNull("Подключение Android".takeIf { lanProbe != null })
     DiaryDialog(onDismissRequest=::back,title={Text(if(target!=null)targetSection?.label ?: "Общий цвет" else section.ifEmpty{"Настройки"})},
         text={val menuScroll=key(section,target){rememberScrollState()};Column(Modifier.fillMaxWidth().heightIn(max=height).verticalScroll(menuScroll),verticalArrangement=Arrangement.spacedBy(8.dp)){
@@ -334,6 +334,7 @@ internal fun annotated(value:String,highlight:Color=Color(0xFFDBC36A)):Annotated
                 "Верхняя заставка" -> HeaderSettings(a,onChange)
                 "Категории задач" -> CategorySettings(store,categories,onCategoriesChanged)
                 "Запуск приложения" -> StartupSettings()
+                "Уведомления" -> DailyReminderSettingsContent(store)
                 "Подключение Android" -> lanProbe?.let { LanProbeSettings(it) }
                 "Бумага и блокнот"->{Paper.entries.forEach{paper->Row(Modifier.fillMaxWidth().clickable{onChange(a.copy(paper=paper))}){RadioButton(a.paper==paper,{onChange(a.copy(paper=paper))});Text(paper.label,Modifier.padding(top=12.dp))}};Row{RoundCheckbox(a.texture,{onChange(a.copy(texture=it))});Text("Текстура бумаги",Modifier.padding(top=12.dp))};AppearancePreview(a)}
                 "Шрифты записей","Шрифты заголовков"->{val heading=section=="Шрифты заголовков";val hand=if(heading)a.headingHandwriting else a.handwriting
