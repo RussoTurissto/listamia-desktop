@@ -79,6 +79,8 @@ internal object AudioDevices {
 }
 internal class RecordingSession private constructor(private val line:TargetDataLine,private val format:AudioFormat,private val raw:Path,private val target:Path) {
     private val stopping=AtomicBoolean(false)
+    private val cancelled=AtomicBoolean(false)
+    private val captureState=AtomicInteger(0)
     private val peak=AtomicInteger(0)
     private val length=AtomicInteger(0)
     @Volatile private var failure:Exception?=null
@@ -87,8 +89,9 @@ internal class RecordingSession private constructor(private val line:TargetDataL
             Files.newOutputStream(raw,StandardOpenOption.CREATE_NEW).use{out->
                 val buffer=ByteArray(4096)
                 while(!stopping.get()){
+                    val state=captureState.get()
                     val n=line.read(buffer,0,buffer.size)
-                    if(n<=0)continue
+                    if(n<=0 || state % 2 != 0 || state != captureState.get())continue
                     val remaining=(AttachmentChanges.MAX_FILE-44-length.get()).coerceAtLeast(0).toInt()
                     val allowed=minOf(n,remaining) and -2
                     if(allowed<=0)break
@@ -100,11 +103,20 @@ internal class RecordingSession private constructor(private val line:TargetDataL
                 }
             }
         }catch(e:Exception){if(!stopping.get())failure=e}
-        finally{runCatching{line.stop()};runCatching{line.close()};stopping.set(true)}
+        finally{
+            runCatching{line.stop()}
+            runCatching{line.close()}
+            stopping.set(true)
+            if(cancelled.get())runCatching{Files.deleteIfExists(raw)}
+        }
     },"listamia-audio-record").apply{isDaemon=true}
     fun level()=peak.get()/32768f
     fun seconds()=length.get()/(format.sampleRate.toInt()*2)
     fun finished()=stopping.get()
+    fun setPaused(paused:Boolean){
+        captureState.updateAndGet { state -> if((state % 2 != 0)==paused)state else state+1 }
+        if(paused)peak.set(0)
+    }
     fun stop(save:Boolean):Path? {
         stopping.set(true)
         runCatching{line.stop()};runCatching{line.close()}
@@ -124,7 +136,12 @@ internal class RecordingSession private constructor(private val line:TargetDataL
         }catch(e:Exception){Files.deleteIfExists(target);throw e}
         finally{Files.deleteIfExists(raw)}
     }
-    fun cancel(){stopping.set(true);runCatching{line.close()}}
+    fun cancel(){
+        cancelled.set(true)
+        stopping.set(true)
+        runCatching{line.close()}
+        runCatching{Files.deleteIfExists(raw)}
+    }
     companion object {
         fun start(id:String,rate:Int,dir:Path):RecordingSession{
             val f=AudioDevices.format(rate);val line=AudioDevices.input(id,f)

@@ -90,31 +90,98 @@ internal fun imagePreview(path:Path):ImageBitmap {
 @Composable internal fun RecordDialog(devices:Devices,dir:Path,testOnly:Boolean,onClose:()->Unit,onFile:(Path)->Unit) {
     val scope=rememberCoroutineScope()
     var session by remember{mutableStateOf<RecordingSession?>(null)}
-    var busy by remember{mutableStateOf(false)};var level by remember{mutableStateOf(0f)};var time by remember{mutableIntStateOf(0)}
+    var busy by remember{mutableStateOf(false)}
+    var time by remember{mutableIntStateOf(0)}
+    var paused by remember{mutableStateOf(false)}
+    var waveform by remember{mutableStateOf(emptyList<Float>())}
+    var draft by remember{mutableStateOf<Path?>(null)}
+    var preview by remember{mutableStateOf<Clip?>(null)}
+    var playing by remember{mutableStateOf(false)}
     var error by remember{mutableStateOf<String?>(null)}
     val latest by rememberUpdatedState(session)
-    DisposableEffect(Unit){onDispose{latest?.cancel()}}
-    LaunchedEffect(session){val active=session?:return@LaunchedEffect;while(true){level=active.level();time=active.seconds();delay(100)}}
+    DisposableEffect(Unit){onDispose{
+        latest?.cancel()
+        runCatching { preview?.close() }
+        draft?.let { runCatching { Files.deleteIfExists(it) } }
+    }}
+    LaunchedEffect(session,paused){
+        val active=session?:return@LaunchedEffect
+        while(!paused){
+            time=active.seconds()
+            waveform=(waveform+active.level()).takeLast(48)
+            if(active.finished())break
+            delay(100)
+        }
+    }
+    LaunchedEffect(preview){
+        val clip=preview?:return@LaunchedEffect
+        while(true){playing=clip.isRunning;delay(150)}
+    }
     fun start(){busy=true;scope.launch{
-        try{session=withContext(Dispatchers.IO){RecordingSession.start(devices.microphone,devices.rate,dir)};error=null}
+        try{
+            time=0
+            waveform=emptyList()
+            paused=false
+            session=withContext(Dispatchers.IO){RecordingSession.start(devices.microphone,devices.rate,dir)}
+            error=null
+        }
         catch(e:Exception){if(e is CancellationException)throw e;error=e.message?:"Микрофон недоступен"}finally{busy=false}
     }}
     fun stop(save:Boolean){
         val active=session?:run{onClose();return}
         busy=true;scope.launch{
-            try{val file=withContext(Dispatchers.IO){active.stop(save&&!testOnly)};session=null;if(file!=null)onFile(file)else onClose()}
+            try{
+                val file=withContext(Dispatchers.IO){active.stop(save&&!testOnly)}
+                session=null
+                if(file==null){
+                    onClose()
+                }else{
+                    draft=file
+                    try{preview=withContext(Dispatchers.IO){AudioDevices.openClip(file,devices.output)}}
+                    catch(e:Exception){
+                        if(e is CancellationException)throw e
+                        error="Предпрослушивание недоступно. Запись можно сохранить."
+                    }
+                }
+            }
             catch(e:Exception){if(e is CancellationException)throw e;session=null;error=e.message?:"Ошибка записи"}finally{busy=false}
         }
     }
     DiaryDialog(onDismissRequest={if(!busy)stop(false)},title={Text(if(testOnly)"Проверка микрофона"else"Записать голос")},text={Column(verticalArrangement=Arrangement.spacedBy(8.dp)){
         Text("PCM WAV · "+devices.rate+" Гц · 16 бит")
-        LinearProgressIndicator(progress={level.coerceIn(0f,1f)},modifier=Modifier.fillMaxWidth())
+        RecordingWaveform(waveform)
         Text("Запись: "+time/60+":"+String.format(java.util.Locale.ROOT,"%02d",time%60))
-        if(session==null)OutlinedButton(onClick={start()},enabled=!busy,modifier=Modifier.fillMaxWidth()){Text("Начать")}
+        if(session==null&&draft==null)OutlinedButton(onClick={start()},enabled=!busy,modifier=Modifier.fillMaxWidth()){Text("Начать")}
+        session?.takeUnless{it.finished()}?.let{ active ->
+            OutlinedButton(onClick={paused=!paused;active.setPaused(paused)},enabled=!busy,modifier=Modifier.fillMaxWidth()){
+                Text(if(paused)"Продолжить"else"Пауза")
+            }
+        }
+        preview?.let{ clip ->
+            OutlinedButton(onClick={
+                if(clip.isRunning)clip.stop()else{
+                    if(clip.microsecondPosition>=clip.microsecondLength)clip.microsecondPosition=0
+                    clip.start()
+                }
+                playing=clip.isRunning
+            },enabled=!busy,modifier=Modifier.fillMaxWidth()){Text(if(playing)"Пауза прослушивания"else"Прослушать")}
+        }
         if(session?.finished()==true)Text("Запись завершена или достигнут предел размера.")
         if(busy)LinearProgressIndicator(Modifier.fillMaxWidth())
         error?.let{Text(it,color=MaterialTheme.colorScheme.error)}
-    }},confirmButton={Button(onClick={if(session==null)onClose()else stop(true)},enabled=!busy){Text(if(session==null)"Закрыть"else if(testOnly)"Остановить"else"Сохранить")}},dismissButton={TextButton(onClick={stop(false)},enabled=!busy){Text("Отмена")}})
+    }},confirmButton={Button(onClick={
+        val file=draft
+        if(file!=null){
+            preview?.close()
+            preview=null
+            draft=null
+            onFile(file)
+        }else if(session==null)onClose()else stop(true)
+    },enabled=!busy){Text(when{
+        draft!=null->"Сохранить"
+        session!=null->"Остановить"
+        else->"Закрыть"
+    })}},dismissButton={TextButton(onClick={stop(false)},enabled=!busy){Text("Отмена")}})
 }
 @Composable internal fun CameraDialog(devices:Devices,dir:Path,testOnly:Boolean,onClose:()->Unit,onFile:(Path)->Unit){
     val scope=rememberCoroutineScope()

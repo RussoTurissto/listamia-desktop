@@ -5,7 +5,7 @@ plugins {
     id("org.jetbrains.kotlin.plugin.compose") version "2.1.20"
     id("org.jetbrains.compose") version "1.8.2"
 }
-version = "0.2.4"
+version = "0.4.0"
 kotlin { jvmToolchain(17) }
 dependencies {
     implementation(compose.desktop.currentOs)
@@ -15,6 +15,8 @@ dependencies {
     implementation("org.jetbrains.kotlinx:kotlinx-serialization-json:1.8.1")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-swing:1.10.2")
     implementation("org.xerial:sqlite-jdbc:3.49.1.0")
+    implementation("com.google.zxing:core:3.5.3")
+    implementation("org.bouncycastle:bcpkix-jdk18on:1.87")
     testImplementation(kotlin("test-junit"))
     testImplementation(compose.desktop.uiTestJUnit4)
 }
@@ -33,10 +35,10 @@ compose.desktop {
             targetFormats(TargetFormat.Exe, TargetFormat.Msi)
             packageName = "Listamia"
             // Windows installer version must increase even between candidates.
-            packageVersion = "0.2.4"
+            packageVersion = project.version.toString()
             description = "Listamia personal diary"
             vendor = "Listamia"
-            modules("java.sql", "java.logging", "java.naming", "jdk.unsupported", "jdk.localedata")
+            modules("java.sql", "java.logging", "java.naming", "jdk.unsupported", "jdk.localedata", "jdk.crypto.ec")
             windows {
                 iconFile.set(project.file("assets/listamia.ico"))
                 menuGroup = "Listamia"

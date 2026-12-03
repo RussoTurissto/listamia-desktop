@@ -11,17 +11,24 @@ import java.sql.Connection
 import java.sql.DriverManager
 import java.time.LocalDate
 
+internal class NoteChangedWhileEditing : IllegalStateException(
+    "Заметка изменилась на другом устройстве. Ваш черновик остаётся в редакторе.",
+)
+
 class DiaryStore(private val path: Path) {
+    internal val taskSync by lazy { WindowsTaskSync(path) }
+    internal val localProfile: Path get() = path.toAbsolutePath().parent
     private val json = Json { encodeDefaults = true }
     init {
         Files.createDirectories(path.toAbsolutePath().parent)
         Class.forName("org.sqlite.JDBC")
         connection().use { c ->
-            c.createStatement().use { s ->
+            val version = c.createStatement().use { s ->
                 s.execute("PRAGMA journal_mode=WAL")
                 val version = s.executeQuery("PRAGMA user_version").use { it.next(); it.getInt(1) }
-                require(version in 0..3) { "Версия базы данных не поддерживается" }
-                if(version in 1..2) backupBeforeUpgrade(c, version)
+                require(version in 0..7) { "Версия базы данных не поддерживается" }
+                if(version in 1..6) backupBeforeUpgrade(c, version)
+                version
             }
             c.autoCommit = false
             try {
@@ -39,7 +46,35 @@ class DiaryStore(private val path: Path) {
                         icon TEXT NOT NULL DEFAULT 'folder', position INTEGER NOT NULL, hidden INTEGER NOT NULL DEFAULT 0
                     )""")
                     s.execute("INSERT OR IGNORE INTO task_categories(id,title,icon,position) VALUES ('WORK','Работа','folder',0),('PERSONAL','Личные','notebook',1)")
-                    s.execute("PRAGMA user_version=3")
+                    s.execute("CREATE TABLE IF NOT EXISTS sync_journal_state(id INTEGER PRIMARY KEY NOT NULL, enabled INTEGER NOT NULL)")
+                    s.execute("CREATE TABLE IF NOT EXISTS sync_task_changes(sequence INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, taskId TEXT NOT NULL, deleted INTEGER NOT NULL)")
+                    s.execute("CREATE UNIQUE INDEX IF NOT EXISTS index_sync_task_changes_taskId ON sync_task_changes(taskId)")
+                    for ((action, row, deleted) in listOf(Triple("INSERT", "NEW", 0), Triple("UPDATE", "NEW", 0), Triple("DELETE", "OLD", 1))) {
+                        s.execute("""CREATE TRIGGER IF NOT EXISTS sync_tasks_$action AFTER $action ON tasks
+                            WHEN EXISTS (SELECT 1 FROM sync_journal_state WHERE id=1 AND enabled=1)
+                            BEGIN
+                                DELETE FROM sync_task_changes WHERE taskId=$row.id;
+                                INSERT INTO sync_task_changes(taskId,deleted) VALUES($row.id,$deleted);
+                            END""")
+                    }
+                    s.execute("CREATE TABLE IF NOT EXISTS sync_task_receipts(id TEXT PRIMARY KEY NOT NULL, fingerprint TEXT NOT NULL, revision INTEGER NOT NULL)")
+                    s.execute("CREATE TABLE IF NOT EXISTS sync_note_changes(sequence INTEGER PRIMARY KEY AUTOINCREMENT, day INTEGER NOT NULL UNIQUE)")
+                    for ((action, row) in listOf("INSERT" to "NEW", "UPDATE" to "NEW", "DELETE" to "OLD")) {
+                        s.execute("""CREATE TRIGGER IF NOT EXISTS sync_notes_$action AFTER $action ON daily_notes
+                            WHEN EXISTS (SELECT 1 FROM sync_journal_state WHERE id=1 AND enabled=1)
+                            BEGIN
+                                DELETE FROM sync_note_changes WHERE day=$row.day;
+                                INSERT INTO sync_note_changes(day) VALUES($row.day);
+                            END""")
+                    }
+                    if (version < 6) s.executeUpdate("""INSERT OR IGNORE INTO sync_note_changes(day)
+                        SELECT day FROM daily_notes WHERE EXISTS (SELECT 1 FROM sync_journal_state WHERE id=1 AND enabled=1)
+                        ORDER BY day""")
+                    s.execute("CREATE TABLE IF NOT EXISTS sync_attachment_retired(id TEXT PRIMARY KEY NOT NULL)")
+                    s.execute("""CREATE TRIGGER IF NOT EXISTS sync_attachment_deleted AFTER DELETE ON attachments
+                        WHEN EXISTS (SELECT 1 FROM sync_journal_state WHERE id=1 AND enabled=1)
+                        BEGIN INSERT OR IGNORE INTO sync_attachment_retired(id) VALUES(OLD.id); END""")
+                    s.execute("PRAGMA user_version=7")
                 }
                 c.commit()
             } catch (e: Exception) { c.rollback(); throw e }
@@ -47,7 +82,15 @@ class DiaryStore(private val path: Path) {
     }
     // SQLite itself snapshots WAL-backed data. A failed backup aborts the migration.
     private fun backupBeforeUpgrade(c:Connection, version:Int) {
-        val backup=path.toAbsolutePath().resolveSibling((if (version == 1) "diary.pre-rc5-" else "diary.pre-0.2.3-")+System.currentTimeMillis()+"-"+java.util.UUID.randomUUID().toString().take(8)+".db")
+        val prefix = when (version) {
+            1 -> "diary.pre-rc5-"
+            2 -> "diary.pre-0.2.3-"
+            3 -> "diary.pre-schema-4-"
+            4 -> "diary.pre-schema-5-"
+            5 -> "diary.pre-schema-6-"
+            else -> "diary.pre-schema-7-"
+        }
+        val backup=path.toAbsolutePath().resolveSibling(prefix+System.currentTimeMillis()+"-"+java.util.UUID.randomUUID().toString().take(8)+".db")
         val temp=backup.resolveSibling(backup.fileName.toString()+".tmp")
         try {
             c.prepareStatement("VACUUM INTO ?").use{p->p.setString(1,temp.toString());p.execute()}
@@ -60,6 +103,60 @@ class DiaryStore(private val path: Path) {
     }
     private fun connection(): Connection = DriverManager.getConnection("jdbc:sqlite:" + path.toAbsolutePath()).apply {
         createStatement().use { it.execute("PRAGMA busy_timeout=5000") }
+    }
+
+    internal fun writeBackup(destination: Path) {
+        require(destination.toAbsolutePath().normalize() != path.toAbsolutePath().normalize()) { "Выберите файл отдельно от дневника" }
+        DiaryBackup.write(destination) { snapshot ->
+            connection().use { database ->
+                database.prepareStatement("VACUUM INTO ?").use { statement ->
+                    statement.setString(1, snapshot.toString())
+                    statement.execute()
+                }
+            }
+        }
+    }
+
+    internal fun writePortableBackup(destination: Path) = connection().use {
+        PortableDiaryBackup.write(destination, it)
+    }
+
+    internal fun restoreBackup(backup: VerifiedDiaryBackup): Path {
+        val safety = path.toAbsolutePath().resolveSibling("diary.before-restore-${java.util.UUID.randomUUID()}.zip")
+        connection().use { database ->
+            database.createStatement().use { it.execute("PRAGMA trusted_schema=OFF") }
+            database.prepareStatement("ATTACH DATABASE ? AS restored").use {
+                it.setString(1, backup.snapshot.toUri().toASCIIString() + "?mode=ro")
+                it.execute()
+            }
+            database.createStatement().use { it.execute("BEGIN IMMEDIATE") }
+            try {
+                writeBackup(safety)
+                database.createStatement().use { statement ->
+                    statement.executeUpdate("DELETE FROM main.sync_journal_state")
+                    statement.executeUpdate("DELETE FROM main.sync_task_changes")
+                    statement.executeUpdate("DELETE FROM main.sync_task_receipts")
+                    statement.executeUpdate("DELETE FROM main.sync_note_changes")
+                    statement.executeUpdate("DELETE FROM main.sync_attachment_retired")
+                    statement.executeUpdate("DELETE FROM main.preferences WHERE key='sync.task.epoch'")
+                    for ((table, columns) in DiaryBackup.tables) {
+                        val preserve = when {
+                            table != "preferences" -> ""
+                            backup.preservePlatformSettings -> " WHERE key='${PortableDiaryBackup.TEMPLATES}'"
+                            else -> " WHERE key NOT LIKE 'backup.%' AND key NOT LIKE 'sync.%'"
+                        }
+                        statement.executeUpdate("DELETE FROM main.$table$preserve")
+                        statement.executeUpdate("INSERT INTO main.$table($columns) SELECT $columns FROM restored.$table$preserve")
+                    }
+                    statement.execute("COMMIT")
+                }
+            } catch (error: Exception) {
+                runCatching { database.createStatement().use { it.execute("ROLLBACK") } }
+                    .exceptionOrNull()?.let(error::addSuppressed)
+                throw error
+            }
+        }
+        return safety
     }
     fun categories(): List<DiaryCategory> = connection().use { c ->
         c.createStatement().use { statement ->
@@ -138,7 +235,7 @@ class DiaryStore(private val path: Path) {
             p.executeQuery().use { r -> buildList { while (r.next()) add(json.decodeFromString<TaskEntity>(r.getString(1))) } }
         }
     }
-    fun save(task: TaskEntity, changes: AttachmentChanges = AttachmentChanges()) {
+    fun save(task: TaskEntity, changes: AttachmentChanges = AttachmentChanges(), expected: TaskEntity? = null) {
         require(task.title.isNotBlank() && task.title.length <= 500 && task.description.length <= 100000)
         require(LocalDate.ofEpochDay(task.dateEpochDay).year in 1..9999)
         require(task.durationDays in 0..3660 && Recurrence.validPattern(task.repeatRule, task.repeatInterval, task.repeatDays))
@@ -146,6 +243,7 @@ class DiaryStore(private val path: Path) {
         connection().use { c ->
             c.autoCommit = false
             try {
+                if (expected != null && expected.seriesId == null) requireCurrent(c, expected)
                 c.prepareStatement("INSERT INTO tasks(id,day,payload) VALUES(?,?,?) ON CONFLICT(id) DO UPDATE SET day=excluded.day,payload=excluded.payload").use {
                     it.setString(1, task.id); it.setLong(2, task.dateEpochDay); it.setString(3, json.encodeToString(task)); it.executeUpdate()
                 }
@@ -155,7 +253,7 @@ class DiaryStore(private val path: Path) {
             } catch (e: Exception) { c.rollback(); throw e }
         }
     }
-    fun delete(task: TaskEntity, now: Long = System.currentTimeMillis()) {
+    fun delete(task: TaskEntity, now: Long = System.currentTimeMillis(), ensureCurrent: Boolean = false) {
         if (task.seriesId != null) {
             save(task.copy(cancelled = true, updatedAtEpochMillis = now))
             return
@@ -163,6 +261,7 @@ class DiaryStore(private val path: Path) {
         connection().use { c ->
             c.autoCommit = false
             try {
+                if (ensureCurrent) requireCurrent(c, task)
                 c.prepareStatement("DELETE FROM tasks WHERE id=?").use { it.setString(1,task.id); it.executeUpdate() }
                 c.prepareStatement("DELETE FROM attachments WHERE owner=?").use { it.setString(1,"task:"+task.id); it.executeUpdate() }
                 c.prepareStatement("INSERT INTO deleted_tasks(id,deleted) VALUES(?,?) ON CONFLICT(id) DO UPDATE SET deleted=excluded.deleted").use {
@@ -172,17 +271,28 @@ class DiaryStore(private val path: Path) {
             } catch (e: Exception) { c.rollback(); throw e }
         }
     }
-    fun note(day: Long): DailyNoteEntity? = connection().use { c ->
+    private fun requireCurrent(c: Connection, expected: TaskEntity) {
+        val current = c.prepareStatement("SELECT payload FROM tasks WHERE id=?").use { statement ->
+            statement.setString(1, expected.id)
+            statement.executeQuery().use { rows -> if (rows.next()) json.decodeFromString<TaskEntity>(rows.getString(1)) else null }
+        }
+        val overdueDisplay = current?.status == TaskStatus.PLANNED && expected.status == TaskStatus.NOT_DONE &&
+            current.copy(status = TaskStatus.NOT_DONE) == expected
+        require(current == expected || overdueDisplay) { "Задача изменилась на другом устройстве. Откройте её заново." }
+    }
+    fun note(day: Long): DailyNoteEntity? = connection().use { note(it, day) }
+
+    private fun note(c: Connection, day: Long): DailyNoteEntity? =
         c.prepareStatement("SELECT content,updated FROM daily_notes WHERE day=?").use { p ->
             p.setLong(1,day)
             p.executeQuery().use { r -> if (r.next()) DailyNoteEntity(day,r.getString(1),r.getLong(2)) else null }
         }
-    }
-    fun saveNote(note: DailyNoteEntity,changes:AttachmentChanges=AttachmentChanges()) {
+    fun saveNote(note: DailyNoteEntity, changes: AttachmentChanges = AttachmentChanges(), expectedContent: String? = null) {
         require(note.content.length <= 100000)
         connection().use { c ->
             c.autoCommit=false
             try {
+                checkNoteContent(c, note.dateEpochDay, expectedContent)
                 c.prepareStatement("INSERT INTO daily_notes(day,content,updated) VALUES(?,?,?) ON CONFLICT(day) DO UPDATE SET content=excluded.content,updated=excluded.updated").use {
                     it.setLong(1,note.dateEpochDay); it.setString(2,note.content); it.setLong(3,note.updatedAtEpochMillis); it.executeUpdate()
                 }
@@ -191,16 +301,22 @@ class DiaryStore(private val path: Path) {
             } catch(e:Exception){c.rollback();throw e}
         }
     }
-    fun deleteNote(day:Long) {
+    fun deleteNote(day:Long, expectedContent: String? = null) {
         connection().use { c ->
             c.autoCommit=false
             try {
+                checkNoteContent(c, day, expectedContent)
                 c.prepareStatement("DELETE FROM daily_notes WHERE day=?").use{it.setLong(1,day);it.executeUpdate()}
                 c.prepareStatement("DELETE FROM attachments WHERE owner=?").use{it.setString(1,"note:"+day);it.executeUpdate()}
                 c.commit()
             } catch(e:Exception){c.rollback();throw e}
         }
     }
+
+    private fun checkNoteContent(c: Connection, day: Long, expected: String?) {
+        if (expected != null && note(c, day)?.content.orEmpty() != expected) throw NoteChangedWhileEditing()
+    }
+
     fun attachments(owner:String):List<AttachmentEntity> = connection().use { c ->
         c.prepareStatement("SELECT id,owner,name,mime,bytes,added FROM attachments WHERE owner=? ORDER BY added,id").use { p ->
             p.setString(1,owner)

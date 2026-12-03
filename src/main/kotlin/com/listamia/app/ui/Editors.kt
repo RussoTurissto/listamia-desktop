@@ -113,7 +113,7 @@ private object MaterialThemePlaceholder { val highlight=androidx.compose.ui.grap
         val problem=EditorRules.validate(updated);if(problem!=null){error=problem;return}
         busy=true;error=null
         scope.launch {
-            try{withContext(Dispatchers.IO){store.save(updated,attachments.changes())};onSaved()}
+            try{withContext(Dispatchers.IO){store.save(updated,attachments.changes(),expected=original)};onSaved()}
             catch(e:Exception){if(e is CancellationException)throw e;error=e.message?:"Не удалось сохранить задачу"}
             finally{busy=false}
         }
@@ -126,7 +126,7 @@ private object MaterialThemePlaceholder { val highlight=androidx.compose.ui.grap
             FieldRow("Дата окончания",if(draft.durationDays==0)"В тот же день"else LocalDate.ofEpochDay(draft.endDay()).label()){if(!busy)panel="endDate"}
             FieldRow("Время начала",EditorRules.display(draft.startMinute)){if(!busy)panel="startTime"}
             FieldRow("Время окончания",EditorRules.display(draft.endMinute)){if(!busy)panel="endTime"}
-            Row(verticalAlignment=Alignment.CenterVertically){Checkbox(draft.priority,{draft=draft.copy(priority=it)},enabled=!busy);Text("Приоритетная задача")}
+            Row(verticalAlignment=Alignment.CenterVertically){RoundCheckbox(draft.priority,{draft=draft.copy(priority=it)},enabled=!busy);Text("Приоритетная задача")}
             FieldRow("Напоминания",when(draft.reminderOffsets){null->"По умолчанию";""->"Выключены";else->draft.reminderOffsets.orEmpty()+" мин."}){if(!busy)panel="reminder"}
             if(draft.seriesId==null)FieldRow("Повторение",RepeatRule.entries.firstOrNull{it.name==draft.repeatRule}?.label.orEmpty()){if(!busy)panel="repeat"} else Text("Редактируется только этот экземпляр серии")
             FieldRow("Чек-лист",if(draft.checklistData.isEmpty())"Добавить"else TaskChecklist.summary(draft.checklistData)){if(!busy)panel="checklist"}
@@ -190,7 +190,7 @@ private object MaterialThemePlaceholder { val highlight=androidx.compose.ui.grap
     var time by remember{mutableStateOf(EditorRules.display(task.reminderMinute))}
     DiaryDialog(onDismissRequest=onClose,title={Text("Напоминания")},text={Column(Modifier.heightIn(max=height).verticalScroll(rememberScrollState())){
         listOf("По умолчанию (время задачи или 09:00)","Выключены","Пользовательские").forEachIndexed{i,label->Row(verticalAlignment=Alignment.CenterVertically){RadioButton(i==mode,{mode=i});Text(label)}}
-        if(mode==2){listOf(0,5,10,15,30,60,120,1440).forEach{n->Row(verticalAlignment=Alignment.CenterVertically){Checkbox(n in selected,{b->selected=if(b)selected+n else selected-n});Text(if(n==0)"В момент события"else"За "+n+" мин.")}}
+        if(mode==2){listOf(0,5,10,15,30,60,120,1440).forEach{n->Row(verticalAlignment=Alignment.CenterVertically){RoundCheckbox(n in selected,{b->selected=if(b)selected+n else selected-n});Text(if(n==0)"В момент события"else"За "+n+" мин.")}}
             OutlinedTextField(time,{time=it.take(5)},label={Text("Своё время ЧЧ:ММ")},singleLine=true)
         }
         Text("В этой версии напоминания работают, пока Листамия запущена.",style=MaterialTheme.typography.bodySmall)
@@ -215,7 +215,7 @@ private object MaterialThemePlaceholder { val highlight=androidx.compose.ui.grap
         DiaryDropdown(rule,RepeatRule.entries,{it.label}){r->rule=r;if(r==RepeatRule.WEEKLY&&mask==0)mask=1 shl (LocalDate.ofEpochDay(task.dateEpochDay).dayOfWeek.value-1);if(r==RepeatRule.MONTHLY_DAY)monthly=LocalDate.ofEpochDay(task.dateEpochDay).dayOfMonth.toString();if(r==RepeatRule.MONTHLY_WEEKDAY)monthly="0"}
         if(rule!=RepeatRule.NONE){
             OutlinedTextField(interval,{interval=it.filter(Char::isDigit).take(3)},label={Text("Интервал (1–999)")},singleLine=true)
-            if(rule==RepeatRule.WEEKLY)listOf("Пн","Вт","Ср","Чт","Пт","Сб","Вс").forEachIndexed{i,label->Row(verticalAlignment=Alignment.CenterVertically){Checkbox(mask and (1 shl i)!=0,{mask=mask xor (1 shl i)});Text(label)}}
+            if(rule==RepeatRule.WEEKLY)listOf("Пн","Вт","Ср","Чт","Пт","Сб","Вс").forEachIndexed{i,label->Row(verticalAlignment=Alignment.CenterVertically){RoundCheckbox(mask and (1 shl i)!=0,{mask=mask xor (1 shl i)});Text(label)}}
             if(rule==RepeatRule.MONTHLY_DAY)OutlinedTextField(monthly,{monthly=it.filter(Char::isDigit).take(2)},label={Text("Число месяца (1–31)")})
             if(rule==RepeatRule.MONTHLY_WEEKDAY){
                 val n=monthly.toIntOrNull()?.coerceIn(0,34)?:0
@@ -232,7 +232,7 @@ private object MaterialThemePlaceholder { val highlight=androidx.compose.ui.grap
 @Composable private fun ChecklistEditor(value:String,allowDone:Boolean,height:Dp,onClose:()->Unit,onSave:(String)->Unit){
     var items by remember{mutableStateOf(TaskChecklist.decode(value))};var input by remember{mutableStateOf("")}
     DiaryDialog(onDismissRequest=onClose,title={Text("Чек-лист")},text={Column(Modifier.heightIn(max=height).verticalScroll(rememberScrollState())){
-        items.forEach{item->key(item.id){Row(verticalAlignment=Alignment.CenterVertically){if(allowDone)Checkbox(item.done,{b->items=items.map{if(it.id==item.id)it.copy(done=b)else it}});Text(item.text,Modifier.weight(1f));TextButton(onClick={items=items.filterNot{it.id==item.id}}){Text("×")}}}}
+        items.forEach{item->key(item.id){Row(verticalAlignment=Alignment.CenterVertically){if(allowDone)RoundCheckbox(item.done,{b->items=items.map{if(it.id==item.id)it.copy(done=b)else it}});Text(item.text,Modifier.weight(1f));TextButton(onClick={items=items.filterNot{it.id==item.id}}){Text("×")}}}}
         OutlinedTextField(input,{input=it.take(TaskChecklist.MAX_TEXT)},label={Text("Подзадача")},singleLine=true,modifier=Modifier.fillMaxWidth())
         Button(enabled=input.isNotBlank()&&items.size<TaskChecklist.MAX_ITEMS&&input.none{it.isISOControl()},onClick={items=items+TaskChecklist.newItem(input);input=""}){Text("Добавить")}
     }},confirmButton={Button(onClick={onSave(TaskChecklist.encode(items))}){Text("Готово")}},dismissButton={TextButton(onClick=onClose){Text("Отмена")}})
@@ -242,6 +242,9 @@ private object MaterialThemePlaceholder { val highlight=androidx.compose.ui.grap
     key(day){
         var draft by remember{mutableStateOf(initial)}
         var lastSaved by remember{mutableStateOf(initial)}
+        var stale by remember{mutableStateOf(false)}
+        @Suppress("DEPRECATION")
+        val noteClipboard = androidx.compose.ui.platform.LocalClipboardManager.current
         var busy by remember{mutableStateOf(false)};var error by remember{mutableStateOf<String?>(null)}
         var showAttachments by remember{mutableStateOf(false)};var delete by remember{mutableStateOf(false)}
         val attachments=rememberAttachmentDraft(store,"note:"+day.toEpochDay())
@@ -252,8 +255,21 @@ private object MaterialThemePlaceholder { val highlight=androidx.compose.ui.grap
             draft=value;autosave?.cancel()
             autosave=scope.launch{delay(500);try{
                 lock.lock()
-                try{withContext(Dispatchers.IO){store.saveNote(DailyNoteEntity(day.toEpochDay(),value,System.currentTimeMillis()))};lastSaved=value;error=null}finally{lock.unlock()}
-            }catch(e:Exception){if(e is CancellationException)throw e;error=e.message?:"Не удалось сохранить заметку"}}
+                try {
+                    withContext(kotlinx.coroutines.NonCancellable) {
+                        withContext(Dispatchers.IO) {
+                            store.saveNote(DailyNoteEntity(day.toEpochDay(),value,System.currentTimeMillis()), expectedContent = lastSaved)
+                        }
+                        lastSaved = value
+                        stale = false
+                        error = null
+                    }
+                } finally { lock.unlock() }
+            }catch(e:Exception){
+                if(e is CancellationException)throw e
+                stale=e is NoteChangedWhileEditing
+                error=e.message?:"Не удалось сохранить заметку"
+            }}
         }
         fun finish(next:LocalDate?=null,remove:Boolean=false){
             if(busy||attachments.busy)return
@@ -261,9 +277,20 @@ private object MaterialThemePlaceholder { val highlight=androidx.compose.ui.grap
                 try{
                     autosave?.cancelAndJoin()
                     lock.lock()
-                    try{withContext(Dispatchers.IO){if(remove)store.deleteNote(day.toEpochDay())else store.saveNote(DailyNoteEntity(day.toEpochDay(),draft,System.currentTimeMillis()),attachments.changes())}}finally{lock.unlock()}
+                    try {
+                        withContext(Dispatchers.IO) {
+                            if(remove) store.deleteNote(day.toEpochDay(), expectedContent = lastSaved)
+                            else store.saveNote(DailyNoteEntity(day.toEpochDay(),draft,System.currentTimeMillis()),
+                                attachments.changes(), expectedContent = lastSaved)
+                        }
+                    } finally { lock.unlock() }
                     if(next==null)onClose()else onDay(next)
-                }catch(e:Exception){if(e is CancellationException)throw e;error=e.message?:"Не удалось сохранить заметку";delete=false}
+                }catch(e:Exception){
+                    if(e is CancellationException)throw e
+                    stale=e is NoteChangedWhileEditing
+                    error=e.message?:"Не удалось сохранить заметку"
+                    delete=false
+                }
                 finally{busy=false}
             }
         }
@@ -274,6 +301,12 @@ private object MaterialThemePlaceholder { val highlight=androidx.compose.ui.grap
             Text(if(draft==lastSaved)"Текст сохранён"else"Сохранение…",style=MaterialTheme.typography.bodySmall)
             if(draft.isNotEmpty()||attachments.count>0)TextButton(onClick={delete=true},enabled=!busy){Text("Удалить заметку",color=MaterialTheme.colorScheme.error)}
             error?.let{Text(it,color=MaterialTheme.colorScheme.error)}
+            if(stale){
+                TextButton(onClick={noteClipboard.setText(androidx.compose.ui.text.AnnotatedString(RichText.plain(draft)))}) {
+                    Text("Скопировать текст черновика")
+                }
+                TextButton(onClick=onClose){Text("Закрыть без сохранения черновика")}
+            }
             if(busy)LinearProgressIndicator(Modifier.fillMaxWidth())
         }},confirmButton={Button(onClick={finish()},enabled=!busy&&!attachments.busy){Text("Готово")}})
         if(showAttachments)AttachmentPanel(store,attachments,height,{showAttachments=false})

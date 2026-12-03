@@ -47,6 +47,7 @@ import com.listamia.app.window.*
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.collect
 import java.nio.file.Files
 import java.nio.file.Path
 import java.awt.Frame
@@ -104,6 +105,8 @@ private fun launchDiary(instance: DesktopInstance, smoke: Boolean, startHidden: 
     )
     var visible by remember { mutableStateOf(!startHidden || store == null) }
     var canExitForUpdate by remember { mutableStateOf(store == null) }
+    var backupOpen by remember { mutableStateOf(false) }
+    var restoringBackup by remember { mutableStateOf(false) }
     var frame by remember { mutableStateOf<java.awt.Frame?>(null) }
     var tray by remember { mutableStateOf<DesktopTray?>(null) }
     var reminderMessages by remember { mutableStateOf(emptyList<String>()) }
@@ -129,9 +132,12 @@ private fun launchDiary(instance: DesktopInstance, smoke: Boolean, startHidden: 
         onDispose { installed?.close() }
     }
     LaunchedEffect(instance) { instance.listen(::restore) { if(canExitForUpdate) exitApplication() else restore() } }
-    if (store != null) RunningReminders(store) { messages ->
-        reminderMessages = (reminderMessages + messages).takeLast(20)
-        tray?.notify(messages)
+    if (store != null) {
+        com.listamia.app.ui.RunningBackups(store)
+        if (!restoringBackup) RunningReminders(store) { messages ->
+            reminderMessages = (reminderMessages + messages).takeLast(20)
+            tray?.notify(messages)
+        }
     }
     Window(onCloseRequest = ::closeWindow, visible = visible, title = "Листамия", icon = painterResource("brand/listamia.png"), undecorated = false, state = state) {
         SideEffect { frame = window }
@@ -142,7 +148,8 @@ private fun launchDiary(instance: DesktopInstance, smoke: Boolean, startHidden: 
             } } }
         } else Diary(store, state, onExit = ::exitApplication, onUpdateExitAllowed={canExitForUpdate=it}, reminderMessages = reminderMessages,
             showReminders = visible && !state.isMinimized, dismissReminders = { reminderMessages = emptyList() },
-            drawTimings = drawTimes, onResizeObserved = if(smoke) { value -> observed = value } else null, smokeAppearance=smokeAppearance)
+            drawTimings = drawTimes, onResizeObserved = if(smoke) { value -> observed = value } else null, smokeAppearance=smokeAppearance,
+            backupOpen = backupOpen, onBackupOpen = { backupOpen = it }, onRestoringBackup = { restoringBackup = it })
         if(smoke && report != null) {
             LaunchedEffect(Unit) {
                 val log = mutableListOf<String>()
@@ -412,7 +419,8 @@ private class FrameTimings {
 private data class ResizeObservation(val width:Float,val height:Float,val mode:WindowMode,val dock:Float,val appearance:Appearance,val pitch:Int,val row:Int)
 
 @Composable
-private fun WindowScope.Diary(store: DiaryStore, windowState: WindowState, onExit: () -> Unit, onUpdateExitAllowed:(Boolean)->Unit, reminderMessages:List<String>, showReminders:Boolean, dismissReminders:()->Unit, drawTimings: FrameTimings?, onResizeObserved: ((ResizeObservation)->Unit)? = null, smokeAppearance:Appearance?=null) {
+private fun WindowScope.Diary(store: DiaryStore, windowState: WindowState, onExit: () -> Unit, onUpdateExitAllowed:(Boolean)->Unit, reminderMessages:List<String>, showReminders:Boolean, dismissReminders:()->Unit, drawTimings: FrameTimings?, onResizeObserved: ((ResizeObservation)->Unit)? = null, smokeAppearance:Appearance?=null, backupOpen: Boolean = false, onBackupOpen: (Boolean) -> Unit = {}, onRestoringBackup: (Boolean) -> Unit = {}) {
+    val lanProbe = com.listamia.app.ui.rememberLanProbe(store.taskSync, store.localProfile, disabled = drawTimings != null)
     var selected by remember { mutableStateOf(LocalDate.now()) }
     var month by remember { mutableStateOf(YearMonth.from(selected)) }
     var categories by remember(store) { mutableStateOf(store.categories()) }
@@ -428,6 +436,7 @@ private fun WindowScope.Diary(store: DiaryStore, windowState: WindowState, onExi
     var editor by remember { mutableStateOf<TaskEntity?>(null) }
     var creating by remember { mutableStateOf(false) }
     var editingNote by remember { mutableStateOf(false) }
+    SideEffect { store.taskSync.editingNoteDay = selected.toEpochDay().takeIf { editingNote } }
     var deleting by remember { mutableStateOf<TaskEntity?>(null) }
     var preferredPanel by remember { mutableStateOf(runCatching { store.preference("window.panelWidth")?.toFloatOrNull() }.getOrNull()?.takeIf { it.isFinite() }?.coerceIn(218f,360f) ?: 270f) }
     var drawerOpen by remember { mutableStateOf(false) }
@@ -446,6 +455,9 @@ private fun WindowScope.Diary(store: DiaryStore, windowState: WindowState, onExi
     fun attempt(action: () -> Unit) { try { action() } catch(e: Exception) { error = e.message ?: "Не удалось выполнить действие" } }
     fun select(day: LocalDate) { selected = day; month = YearMonth.from(day) }
     LaunchedEffect(selected) { attempt { refresh() } }
+    LaunchedEffect(store, selected) {
+        store.taskSync.updates.collect { attempt { categories = store.categories(); refresh() } }
+    }
     val tasks = remember(rows,selected) { Recurrence.tasksOn(rows,selected,LocalDateTime.now())
         .sortedWith(compareBy<TaskEntity> { it.status == TaskStatus.DONE }.thenBy { it.startMinute ?: 1440 }.thenBy { it.createdAtEpochMillis }) }
     val sections = remember(tasks, categories) {
@@ -462,10 +474,10 @@ private fun WindowScope.Diary(store: DiaryStore, windowState: WindowState, onExi
         CompositionLocalProvider(LocalGrid provides grid) {
         // Updater and editor state live above adaptive layout branches.
         UpdateControls(
-            blocked = creating || editor != null || editingNote || deleting != null || error != null || settingsOpen || devicesOpen || reminderMessages.isNotEmpty(),
+            blocked = creating || editor != null || editingNote || deleting != null || error != null || settingsOpen || devicesOpen || backupOpen || reminderMessages.isNotEmpty(),
             onExit = onExit, dialogHeight = dialogHeight
         ) { openUpdates, updatesEnabled ->
-        SideEffect { onUpdateExitAllowed(updatesEnabled && !creating && editor==null && !editingNote && deleting==null && error==null && !settingsOpen && !devicesOpen) }
+        SideEffect { onUpdateExitAllowed(updatesEnabled && !creating && editor==null && !editingNote && deleting==null && error==null && !settingsOpen && !devicesOpen && !backupOpen) }
         val frameProbe = if (drawTimings == null) Modifier else Modifier.drawWithContent {
             val start = System.nanoTime()
             drawContent()
@@ -519,8 +531,9 @@ private fun WindowScope.Diary(store: DiaryStore, windowState: WindowState, onExi
                         TextButton(onClick = { select(selected.plusDays(1)) }) { Text("День ›") }
                     }
                     key(selected) {
-                        Column(Modifier.weight(1f).fillMaxWidth().sheet(paperScroll).verticalScroll(paperScroll)
-                            .padding(start=alignedPaperInset(metrics.paperInset.dp.coerceAtLeast(28.dp)),end=16.dp,bottom=20.dp),
+                        Box(Modifier.weight(1f).fillMaxWidth().sheet(paperScroll)) {
+                        Column(Modifier.fillMaxSize().verticalScroll(paperScroll)
+                            .padding(start=alignedPaperInset(metrics.paperInset.dp.coerceAtLeast(28.dp)),end=22.dp,bottom=20.dp),
                             verticalArrangement=Arrangement.spacedBy(0.dp)) {
                             sections.forEachIndexed { index, (heading, items) ->
                                 Row(verticalAlignment = Alignment.CenterVertically) {
@@ -531,12 +544,21 @@ private fun WindowScope.Diary(store: DiaryStore, windowState: WindowState, onExi
                                 }
                                 if(items.isEmpty()) PaperText("Нет задач",small=true)
                                 items.forEach { task -> key(task.id) {
-                                    TaskRow(task,category=categories.find { it.id==task.categoryKey() },onStatus={ status -> attempt { store.save(task.copy(status=status,updatedAtEpochMillis=System.currentTimeMillis())); refresh() } },
+                                    TaskRow(task,category=categories.find { it.id==task.categoryKey() },onStatus={ status -> attempt { store.save(task.copy(status=status,updatedAtEpochMillis=System.currentTimeMillis()),expected=task); refresh() } },
                                         onEdit = { editor = task },onDelete = { deleting = task })
                                 } }
                             }
                             PaperText("Заметки дня",Modifier.fillMaxWidth().clickable{editingNote=true},heading=true)
                             PaperText(note.ifBlank { "Пока нет заметок" },Modifier.fillMaxWidth().clickable{editingNote=true},rich=true)
+                        }
+                            VerticalScrollbar(
+                                adapter = rememberScrollbarAdapter(paperScroll),
+                                modifier = Modifier.align(Alignment.CenterEnd).fillMaxHeight().padding(end = 3.dp),
+                                style = LocalScrollbarStyle.current.copy(
+                                    unhoverColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = .46f),
+                                    hoverColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = .8f),
+                                ),
+                            )
                         }
                     }
                 }
@@ -574,21 +596,30 @@ private fun WindowScope.Diary(store: DiaryStore, windowState: WindowState, onExi
             }
         }
         }
-        if(settingsOpen) SettingsDialog(appearance,{ a -> attempt { applyAppearance(a) } },dialogHeight,openUpdates,{devicesOpen=true},{settingsOpen=false},UpdateVersion.DISPLAY, store, categories) { categories=store.categories(); refresh() }
+        if(settingsOpen) SettingsDialog(appearance,{ a -> attempt { applyAppearance(a) } },dialogHeight,openUpdates,{devicesOpen=true},{settingsOpen=false},UpdateVersion.DISPLAY, store, categories, lanProbe, { onBackupOpen(true) }) { categories=store.categories(); refresh() }
         if(devicesOpen) DeviceSettingsDialog(store,dialogHeight,{devicesOpen=false})
+        if(backupOpen) com.listamia.app.ui.DiaryBackupDialog(store, onClose = { onBackupOpen(false) }, onRestoring = onRestoringBackup) {
+            dismissReminders()
+            attempt {
+                appearance = Appearance.read(store)
+                categories = store.categories()
+                preferredPanel = store.preference("window.panelWidth")?.toFloatOrNull()?.takeIf { it.isFinite() }?.coerceIn(218f,360f) ?: 270f
+                refresh()
+            }
+        }
         }
         if(creating || editor != null) TaskEditorDialog(store,selected,editor,dialogHeight,
             onClose = { creating = false; editor = null },onSaved = { attempt{refresh()}; creating=false; editor=null })
         if(editingNote) NoteEditorDialog(store,selected,note,dialogHeight,
             onClose = { attempt{refresh()}; editingNote=false },
             onDay = { day -> select(day); attempt{refresh()} })
-        if(showReminders&&reminderMessages.isNotEmpty()&&!creating&&editor==null&&!editingNote&&!settingsOpen&&!devicesOpen&&deleting==null&&error==null) {
+        if(showReminders&&reminderMessages.isNotEmpty()&&!creating&&editor==null&&!editingNote&&!settingsOpen&&!devicesOpen&&!backupOpen&&deleting==null&&error==null) {
             DiaryDialog(onDismissRequest=dismissReminders,title={Text("Напоминания")},
                 text={Column(Modifier.heightIn(max=dialogHeight).verticalScroll(rememberScrollState())){reminderMessages.forEach{Text(it)}}},
                 confirmButton={TextButton(onClick=dismissReminders){Text("Закрыть")}})
         }
         deleting?.let { task -> DiaryDialog(onDismissRequest = { deleting = null },title = { Text("Удалить задачу?") },
-            text = { Column(Modifier.heightIn(max=dialogHeight).verticalScroll(rememberScrollState())) { Text(task.title) } },confirmButton = { Button(onClick = { attempt { store.delete(task); refresh(); deleting = null } }) { Text("Удалить") } },
+            text = { Column(Modifier.heightIn(max=dialogHeight).verticalScroll(rememberScrollState())) { Text(task.title) } },confirmButton = { Button(onClick = { attempt { store.delete(task, ensureCurrent = true); refresh(); deleting = null } }) { Text("Удалить") } },
             dismissButton = { TextButton(onClick = { deleting = null }) { Text("Отмена") } }) }
         error?.let { message -> DiaryDialog(onDismissRequest = { error = null },title = { Text("Ошибка") },
             text = { Column(Modifier.heightIn(max=dialogHeight).verticalScroll(rememberScrollState())) { Text(message) } },confirmButton = { TextButton(onClick = { error = null }) { Text("Закрыть") } }) }
@@ -642,9 +673,15 @@ private fun TaskRow(task: TaskEntity,category:DiaryCategory?,onStatus:(TaskStatu
             Box(Modifier.size(rowDp).clickable{onStatus(if(task.status==TaskStatus.DONE)TaskStatus.PLANNED else TaskStatus.DONE)}
                 .semantics{contentDescription="Статус: "+label(task.status)},contentAlignment=Alignment.Center) {
                 Canvas(Modifier.size(18.dp)) {
-                    val stroke=2.dp.toPx();fun p(x:Float,y:Float)=Offset(x*size.width,y*size.height)
+                    val stroke=1.6.dp.toPx();fun p(x:Float,y:Float)=Offset(x*size.width,y*size.height)
                     fun l(x:Float,y:Float,x2:Float,y2:Float)=drawLine(color,p(x,y),p(x2,y2),stroke,cap=StrokeCap.Round)
-                    when(task.status){TaskStatus.PLANNED->drawCircle(color,size.minDimension*.37f,style=Stroke(stroke));TaskStatus.DONE->{l(.13f,.53f,.40f,.79f);l(.40f,.79f,.88f,.22f)};TaskStatus.NOT_DONE->{l(.5f,.16f,.5f,.60f);drawCircle(color,stroke/2,p(.5f,.84f))};TaskStatus.MISSED->l(.18f,.5f,.82f,.5f)}
+                    drawCircle(color, size.minDimension * .44f, style = Stroke(stroke))
+                    when (task.status) {
+                        TaskStatus.PLANNED -> Unit
+                        TaskStatus.DONE -> { l(.28f,.51f,.43f,.65f); l(.43f,.65f,.73f,.36f) }
+                        TaskStatus.NOT_DONE -> { l(.5f,.29f,.5f,.53f); drawCircle(color, stroke / 2, p(.5f,.70f)) }
+                        TaskStatus.MISSED -> l(.31f,.5f,.69f,.5f)
+                    }
                 }
             }
         }
