@@ -230,8 +230,9 @@ class DiaryStore(private val path: Path) {
         }
     }
 
-    fun tasks(): List<TaskEntity> = connection().use { c ->
-        c.prepareStatement("SELECT payload FROM tasks ORDER BY day,id").use { p ->
+    fun tasks(): List<TaskEntity> = connection().use { tasks(it) }
+    private fun tasks(c: Connection): List<TaskEntity> {
+        return c.prepareStatement("SELECT payload FROM tasks ORDER BY day,id").use { p ->
             p.executeQuery().use { r -> buildList { while (r.next()) add(json.decodeFromString<TaskEntity>(r.getString(1))) } }
         }
     }
@@ -315,6 +316,81 @@ class DiaryStore(private val path: Path) {
 
     private fun checkNoteContent(c: Connection, day: Long, expected: String?) {
         if (expected != null && note(c, day)?.content.orEmpty() != expected) throw NoteChangedWhileEditing()
+    }
+
+    /** One query for the entire diary; no per-row database reads while rendering. */
+    fun taskAttachmentCounts(): Map<String, Int> = connection().use { c ->
+        c.prepareStatement("SELECT owner,count(*) FROM attachments WHERE owner LIKE 'task:%' GROUP BY owner").use { p ->
+            p.executeQuery().use { r -> buildMap { while(r.next()) put(r.getString(1).removePrefix("task:"),r.getInt(2)) } }
+        }
+    }
+
+    internal data class ReviewChange(val before: TaskEntity?, val visibleBefore: TaskEntity, val after: TaskEntity)
+
+    private fun putReview(c: Connection, task: TaskEntity) {
+        c.prepareStatement("INSERT INTO tasks(id,day,payload) VALUES(?,?,?) ON CONFLICT(id) DO UPDATE SET day=excluded.day,payload=excluded.payload").use {
+            it.setString(1,task.id); it.setLong(2,task.dateEpochDay); it.setString(3,json.encodeToString(task)); it.executeUpdate()
+        }
+        c.prepareStatement("DELETE FROM deleted_tasks WHERE id=?").use { it.setString(1,task.id); it.executeUpdate() }
+    }
+
+    /** Atomic review of still-current tasks; attachment ownership never changes. */
+    internal fun reviewUnfinished(selected: List<TaskEntity>, status: TaskStatus? = null,
+        destination: LocalDate? = null, now: java.time.LocalDateTime = java.time.LocalDateTime.now(),
+        stamp: Long = System.currentTimeMillis()): List<ReviewChange> = connection().use { c ->
+        require(selected.isNotEmpty())
+        require((status == null) != (destination == null))
+        require(status == null || status in setOf(TaskStatus.DONE,TaskStatus.MISSED))
+        require(destination == null || destination >= now.toLocalDate())
+        c.autoCommit = false
+        try {
+            val rows = tasks(c)
+            val stored = rows.associateBy { it.id }
+            val current = Recurrence.unfinished(rows,now).associateBy { it.id }
+            val changes = selected.distinctBy { it.id }.mapNotNull { expected ->
+                val latest = current[expected.id]
+                require(latest == expected) { "Задача изменилась. Обновите список." }
+                val task = requireNotNull(latest)
+                if (destination?.toEpochDay() == task.dateEpochDay) return@mapNotNull null
+                val next = if (destination != null) com.listamia.app.domain.TaskMove.moved(task,destination.toEpochDay(),stamp)
+                    else task.copy(status=requireNotNull(status),updatedAtEpochMillis=stamp)
+                ReviewChange(stored[task.id],task,next)
+            }
+            require(changes.isNotEmpty()) { "Выберите другую дату" }
+            changes.forEach { putReview(c,it.after) }
+            c.commit()
+            changes
+        } catch(e: Exception) { c.rollback(); throw e }
+    }
+
+    internal fun undoReview(changes: List<ReviewChange>, stamp: Long = System.currentTimeMillis()) = connection().use { c ->
+        c.autoCommit = false
+        try {
+            val current = tasks(c).associateBy { it.id }
+            require(changes.isNotEmpty() && changes.all { current[it.after.id] == it.after }) {
+                "Задачи уже изменились. Отмена недоступна."
+            }
+            changes.forEach { change ->
+                if (change.before == null) {
+                    // A generated instance can be removed only if its original series
+                    // still produces that instance and no attachment would be lost.
+                    val before = change.visibleBefore
+                    val series = current[before.seriesId]
+                    val occurrence = before.occurrenceDay
+                    require(series != null && occurrence != null &&
+                        Recurrence.matches(series,LocalDate.ofEpochDay(occurrence)) &&
+                        Recurrence.instance(series,occurrence).copy(status=before.status) == before) {
+                        "Серия изменилась. Отмена недоступна."
+                    }
+                    val count = c.prepareStatement("SELECT count(*) FROM attachments WHERE owner=?").use { p ->
+                        p.setString(1,"task:"+before.id); p.executeQuery().use { r -> r.next(); r.getInt(1) }
+                    }
+                    require(count == 0) { "У задачи появились вложения. Отмена недоступна." }
+                    c.prepareStatement("DELETE FROM tasks WHERE id=?").use { p -> p.setString(1,before.id); p.executeUpdate() }
+                } else putReview(c,change.before.copy(updatedAtEpochMillis=stamp))
+            }
+            c.commit()
+        } catch(e: Exception) { c.rollback(); throw e }
     }
 
     fun attachments(owner:String):List<AttachmentEntity> = connection().use { c ->

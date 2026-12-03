@@ -41,7 +41,7 @@ internal fun safeSuffix(name:String):String {
     val ext=name.substringAfterLast('.', "").lowercase()
     return if(ext in setOf("txt","pdf","jpg","jpeg","png","gif","bmp","webp","wav","mp3","m4a","aac","flac","ogg","doc","docx","xls","xlsx","ppt","pptx","rtf","csv","zip","mp4"))"."+ext else ".bin"
 }
-@Composable internal fun AttachmentPanel(store:DiaryStore,state:AttachmentDraft,height:Dp,onClose:()->Unit) {
+@Composable internal fun AttachmentPanel(store:DiaryStore,state:AttachmentDraft,height:Dp,onClose:()->Unit,readOnly:Boolean=false) {
     val scope=rememberCoroutineScope()
     var confirmRemove by remember{mutableStateOf<String?>(null)}
     var renameId by remember{mutableStateOf<String?>(null)};var renameText by remember{mutableStateOf("")}
@@ -80,12 +80,14 @@ internal fun safeSuffix(name:String):String {
     }
     val visible=state.existing.filterNot{it.id in state.removed}.map{it.id to (state.renamed[it.id]?:it.name)}+state.pending.map{it.id to it.name}
     if(preview==null&&renameId==null&&confirmRemove==null&&!record&&!camera)DiaryDialog(onDismissRequest={if(!state.busy)onClose()},title={Text("Вложения")},text={Column(Modifier.heightIn(max=height).verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(6.dp)){
+        if (!readOnly) {
         OutlinedButton(onClick={runCatching{chooseLocalFiles()}.onSuccess{add(it)}.onFailure{state.error=it.message}},modifier=Modifier.fillMaxWidth(),enabled=!state.busy){Text("Добавить файлы")}
         OutlinedButton(onClick={record=true},modifier=Modifier.fillMaxWidth(),enabled=!state.busy){Text("Записать голос")}
         OutlinedButton(onClick={camera=true},modifier=Modifier.fillMaxWidth(),enabled=!state.busy){Text("Снимок с камеры")}
+        }
         Text("Локальные копии · до 50 МБ на файл",style=MaterialTheme.typography.bodySmall)
         if(visible.isEmpty())Text("Пока нет вложений")
-        visible.forEach{(id,name)->key(id){Row(verticalAlignment=Alignment.CenterVertically){Text(name,Modifier.weight(1f).clickable{open(id,name)});TextButton(onClick={renameId=id;renameText=name},enabled=!state.busy){Text("Имя")};TextButton(onClick={confirmRemove=id},enabled=!state.busy){Text("×")}}}}
+        visible.forEach{(id,name)->key(id){Row(verticalAlignment=Alignment.CenterVertically){Text(name,Modifier.weight(1f).clickable{open(id,name)});if(!readOnly){TextButton(onClick={renameId=id;renameText=name},enabled=!state.busy){Text("Имя")};TextButton(onClick={confirmRemove=id},enabled=!state.busy){Text("×")}}}}}
         if(state.busy)LinearProgressIndicator(Modifier.fillMaxWidth())
         state.error?.let{Text(it,color=MaterialTheme.colorScheme.error)}
     }},confirmButton={Button(onClick=onClose,enabled=!state.busy){Text("Готово")}})

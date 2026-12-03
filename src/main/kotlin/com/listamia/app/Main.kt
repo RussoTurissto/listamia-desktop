@@ -425,6 +425,14 @@ private fun WindowScope.Diary(store: DiaryStore, windowState: WindowState, onExi
     var month by remember { mutableStateOf(YearMonth.from(selected)) }
     var categories by remember(store) { mutableStateOf(store.categories()) }
     var rows by remember { mutableStateOf(emptyList<TaskEntity>()) }
+    var attachmentCounts by remember { mutableStateOf(emptyMap<String,Int>()) }
+    var viewingAttachments by remember { mutableStateOf<String?>(null) }
+    var overdueOpen by remember { mutableStateOf(false) }
+    var reviewUndo by remember { mutableStateOf<List<DiaryStore.ReviewChange>>(emptyList()) }
+    var clock by remember { mutableStateOf(LocalDateTime.now()) }
+    LaunchedEffect(Unit) { while(true) { clock=LocalDateTime.now(); delay(30000) } }
+    val unfinished = remember(rows,clock) { Recurrence.unfinished(rows,clock) }
+    val markedDays = remember(rows,month) { Recurrence.markedDays(rows,month,clock) }
     var noteSnapshot by remember { mutableStateOf<Pair<LocalDate, String>?>(null) }
     val note = noteSnapshot?.takeIf { it.first == selected }?.second.orEmpty()
     var appearance by remember { mutableStateOf(runCatching { Appearance.read(store) }.getOrDefault(Appearance())) }
@@ -455,6 +463,7 @@ private fun WindowScope.Diary(store: DiaryStore, windowState: WindowState, onExi
     fun refresh() {
         val day = selected
         rows = store.tasks()
+        attachmentCounts = store.taskAttachmentCounts()
         noteSnapshot = day to store.note(day.toEpochDay())?.content.orEmpty()
     }
     fun attempt(action: () -> Unit) { try { action() } catch(e: Exception) { error = e.message ?: "Не удалось выполнить действие" } }
@@ -467,7 +476,7 @@ private fun WindowScope.Diary(store: DiaryStore, windowState: WindowState, onExi
     LaunchedEffect(store, selected) {
         store.taskSync.updates.collect { attempt { categories = store.categories(); refresh() } }
     }
-    val tasks = remember(rows,selected) { Recurrence.tasksOn(rows,selected,LocalDateTime.now())
+    val tasks = remember(rows,selected,clock) { Recurrence.tasksOn(rows,selected,clock)
         .sortedWith(compareBy<TaskEntity> { it.status == TaskStatus.DONE }.thenBy { it.startMinute ?: 1440 }.thenBy { it.createdAtEpochMillis }) }
     val sections = remember(tasks, categories) {
         val known = categories.map { it.id }.toSet()
@@ -483,10 +492,10 @@ private fun WindowScope.Diary(store: DiaryStore, windowState: WindowState, onExi
         CompositionLocalProvider(LocalGrid provides grid) {
         // Updater and editor state live above adaptive layout branches.
         UpdateControls(
-            blocked = creating || editor != null || editingNote || deleting != null || error != null || settingsOpen || devicesOpen || backupOpen || reminderMessages.isNotEmpty(),
+            blocked = creating || editor != null || editingNote || deleting != null || error != null || settingsOpen || devicesOpen || backupOpen || overdueOpen || viewingAttachments != null || reminderMessages.isNotEmpty(),
             onExit = onExit, dialogHeight = dialogHeight
         ) { openUpdates, updatesEnabled ->
-        SideEffect { onUpdateExitAllowed(updatesEnabled && !creating && editor==null && !editingNote && deleting==null && error==null && !settingsOpen && !devicesOpen && !backupOpen) }
+        SideEffect { onUpdateExitAllowed(updatesEnabled && !creating && editor==null && !editingNote && deleting==null && error==null && !settingsOpen && !devicesOpen && !backupOpen && !overdueOpen && viewingAttachments==null) }
         val frameProbe = if (drawTimings == null) Modifier else Modifier.drawWithContent {
             val start = System.nanoTime()
             drawContent()
@@ -555,7 +564,8 @@ private fun WindowScope.Diary(store: DiaryStore, windowState: WindowState, onExi
                                 if(items.isEmpty()) PaperText("Нет задач",small=true)
                                 items.forEach { task -> key(task.id) {
                                     TaskRow(task,category=categories.find { it.id==task.categoryKey() },onStatus={ status -> attempt { store.save(task.copy(status=status,updatedAtEpochMillis=System.currentTimeMillis()),expected=task); refresh() } },
-                                        onEdit = { editor = task },onDelete = { deleting = task })
+                                        onEdit = { editor = task },onDelete = { deleting = task },
+                                        attachmentCount=attachmentCounts[task.id]?:0,onAttachments={viewingAttachments=task.id})
                                 } }
                             }
                             PaperText("Заметки дня",Modifier.fillMaxWidth().clickable{editingNote=true},heading=true)
@@ -583,11 +593,12 @@ private fun WindowScope.Diary(store: DiaryStore, windowState: WindowState, onExi
                           Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(sidebarScroll),
                             verticalArrangement=Arrangement.spacedBy(10.dp)) {
                             if (compact) TextButton(onClick={ drawerOpen=false }) { Text("Закрыть меню") }
-                            CalendarPane(month,selected,{ month=it },{ select(it); if(compact) drawerOpen=false })
+                            CalendarPane(month,selected,{ month=it },{ select(it); if(compact) drawerOpen=false },markedDays)
                             HorizontalDivider()
                             Button(onClick={ select(LocalDate.now()); drawerOpen=false },modifier=Modifier.fillMaxWidth()) { Text("Сегодня") }
                             OutlinedButton(onClick={ creating=true; drawerOpen=false },modifier=Modifier.fillMaxWidth()) { Text("＋ Задача") }
                             OutlinedButton(onClick={ editingNote=true; drawerOpen=false },modifier=Modifier.fillMaxWidth()) { Text("Заметка дня") }
+                            OutlinedButton(onClick={ overdueOpen=true; drawerOpen=false },modifier=Modifier.fillMaxWidth()) { Text("Невыполненные задачи (${unfinished.size})") }
                           }
                           HorizontalDivider(Modifier.padding(top=6.dp,bottom=4.dp))
                           SettingsGear(enabled=updatesEnabled,onClick={drawerOpen=false;settingsOpen=true},
@@ -612,6 +623,7 @@ private fun WindowScope.Diary(store: DiaryStore, windowState: WindowState, onExi
         if(backupOpen) com.listamia.app.ui.DiaryBackupDialog(store, onClose = { onBackupOpen(false) }, onRestoring = onRestoringBackup) {
             dismissReminders()
             attempt {
+                reviewUndo = emptyList()
                 appearance = Appearance.read(store)
                 categories = store.categories()
                 preferredPanel = store.preference("window.panelWidth")?.toFloatOrNull()?.takeIf { it.isFinite() }?.coerceIn(218f,360f) ?: 270f
@@ -619,15 +631,30 @@ private fun WindowScope.Diary(store: DiaryStore, windowState: WindowState, onExi
             }
         }
         }
+        viewingAttachments?.let { id ->
+            val draft=rememberAttachmentDraft(store,"task:"+id)
+            AttachmentPanel(store,draft,dialogHeight,{viewingAttachments=null},readOnly=true)
+        }
+        if(overdueOpen && editor==null) OverdueReviewDialog(unfinished,reviewUndo.isNotEmpty(),
+            onClose={overdueOpen=false},onEdit={editor=it},
+            onApply={ chosen,status,date ->
+                try { reviewUndo=store.reviewUnfinished(chosen,status,date); refresh(); null }
+                catch(e:Exception) { runCatching{refresh()}; e.message ?: "Не удалось изменить задачи" }
+            },
+            onUndo={
+                try { store.undoReview(reviewUndo); reviewUndo=emptyList(); refresh(); null }
+                catch(e:Exception) { runCatching{refresh()}; e.message ?: "Не удалось отменить действие" }
+            })
         if(creating || editor != null) TaskEditorDialog(store,selected,editor,dialogHeight,
             onClose = { creating = false; editor = null },onSaved = { attempt{refresh()}; creating=false; editor=null })
         if(editingNote) NoteEditorDialog(store,selected,note,dialogHeight,
             onClose = { attempt{refresh()}; editingNote=false },
             onDay = { day -> select(day) })
-        if(showReminders&&reminderMessages.isNotEmpty()&&!creating&&editor==null&&!editingNote&&!settingsOpen&&!devicesOpen&&!backupOpen&&deleting==null&&error==null) {
+        if(showReminders&&reminderMessages.isNotEmpty()&&!creating&&editor==null&&!editingNote&&!settingsOpen&&!devicesOpen&&!backupOpen&&deleting==null&&error==null&&!overdueOpen&&viewingAttachments==null) {
             DiaryDialog(onDismissRequest=dismissReminders,title={Text("Напоминания")},
                 text={Column(Modifier.heightIn(max=dialogHeight).verticalScroll(rememberScrollState())){reminderMessages.forEach{Text(it)}}},
-                confirmButton={TextButton(onClick=dismissReminders){Text("Закрыть")}})
+                confirmButton={TextButton(onClick=dismissReminders){Text("Закрыть")}},
+                dismissButton=if(reminderMessages.any{it.startsWith("Невыполненных задач:")}) {{ TextButton(onClick={dismissReminders();overdueOpen=true}){Text("К задачам")} }} else null)
         }
         deleting?.let { task -> DiaryDialog(onDismissRequest = { deleting = null },title = { Text("Удалить задачу?") },
             text = { Column(Modifier.heightIn(max=dialogHeight).verticalScroll(rememberScrollState())) { Text(task.title) } },confirmButton = { Button(onClick = { attempt { store.delete(task, ensureCurrent = true); refresh(); deleting = null } }) { Text("Удалить") } },
@@ -640,7 +667,7 @@ private fun WindowScope.Diary(store: DiaryStore, windowState: WindowState, onExi
 }
 
 @Composable
-private fun CalendarPane(month: YearMonth, selected: LocalDate, onMonth: (YearMonth)->Unit, onDay: (LocalDate)->Unit) {
+private fun CalendarPane(month: YearMonth, selected: LocalDate, onMonth: (YearMonth)->Unit, onDay: (LocalDate)->Unit, markedDays:Set<LocalDate> = emptySet()) {
     Row(Modifier.fillMaxWidth(),verticalAlignment = Alignment.CenterVertically) {
         TextButton(onClick = { onMonth(month.minusMonths(1)) }, contentPadding = PaddingValues(0.dp), modifier = Modifier.width(30.dp)) { Text("‹") }
         Text(remember(month) { month.format(monthFormat).replaceFirstChar { it.titlecase(ru) } },Modifier.weight(1f),fontWeight = FontWeight.Bold,fontSize = 13.sp)
@@ -663,7 +690,11 @@ private fun CalendarPane(month: YearMonth, selected: LocalDate, onMonth: (YearMo
                         Box(Modifier.size(28.dp).clip(RoundedCornerShape(7.dp))
                             .background(if(active) MaterialTheme.colorScheme.primary else Color.Transparent)
                             .clickable { onDay(date) },contentAlignment = Alignment.Center) {
-                            Text(date.dayOfMonth.toString(),fontSize = 12.sp,color = if(active) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface)
+                            val ink=if(active) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.primary
+                            Column(horizontalAlignment=Alignment.CenterHorizontally,verticalArrangement=Arrangement.Center) {
+                                Text(date.dayOfMonth.toString(),fontSize=12.sp,lineHeight=14.sp,color=if(active) ink else MaterialTheme.colorScheme.onSurface)
+                                Box(Modifier.size(4.dp).background(if(date in markedDays) ink else Color.Transparent,RoundedCornerShape(50)))
+                            }
                         }
                     }
                 }
@@ -674,7 +705,7 @@ private fun CalendarPane(month: YearMonth, selected: LocalDate, onMonth: (YearMo
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun TaskRow(task: TaskEntity,category:DiaryCategory?,onStatus:(TaskStatus)->Unit,onEdit:()->Unit,onDelete:()->Unit) {
+private fun TaskRow(task: TaskEntity,category:DiaryCategory?,onStatus:(TaskStatus)->Unit,onEdit:()->Unit,onDelete:()->Unit,attachmentCount:Int=0,onAttachments:()->Unit={}) {
     fun label(s:TaskStatus)=when(s){TaskStatus.PLANNED->"Запланирована";TaskStatus.DONE->"Выполнена";TaskStatus.NOT_DONE->"Не выполнена";TaskStatus.MISSED->"Пропущена"}
     val g=LocalGrid.current
     val rowDp=with(LocalDensity.current){g.row.toDp()}
@@ -705,6 +736,7 @@ private fun TaskRow(task: TaskEntity,category:DiaryCategory?,onStatus:(TaskStatu
                 }
             }
         }
+        if(attachmentCount>0) PaperclipAction(attachmentCount,rowDp,onAttachments)
     }
 }
 

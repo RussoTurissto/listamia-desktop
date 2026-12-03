@@ -141,6 +141,15 @@ object Recurrence {
         return (direct + generated).map { effectiveStatus(it, now) }
     }
 
+    fun unfinished(rows: List<TaskEntity>, now: LocalDateTime): List<TaskEntity> =
+        (overdue(rows, now) + tasksOn(rows, now.toLocalDate(), now).filter { it.status == TaskStatus.NOT_DONE })
+            .distinctBy { it.id }
+            .sortedWith(compareBy<TaskEntity> { it.dateEpochDay }.thenByDescending { it.priority }
+                .thenBy { it.startMinute ?: Int.MAX_VALUE }.thenBy { it.title }.thenBy { it.id })
+
+    fun markedDays(rows: List<TaskEntity>, month: YearMonth, now: LocalDateTime): Set<LocalDate> =
+        (1..month.lengthOfMonth()).map(month::atDay).filter { tasksOn(rows, it, now).isNotEmpty() }.toSet()
+
     fun overdue(rows: List<TaskEntity>, now: LocalDateTime): List<TaskEntity> {
         val today = now.toLocalDate().toEpochDay()
         val exceptions = rows.filter { it.seriesId != null }.map { it.id }.toHashSet()

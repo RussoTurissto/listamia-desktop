@@ -167,7 +167,7 @@ private object MaterialThemePlaceholder { val highlight=androidx.compose.ui.grap
     if(discard)DiaryDialog(onDismissRequest={discard=false},title={Text("Сохранить изменения?")},text={Text("Несохранённые изменения и новые вложения будут потеряны при выходе без сохранения.")},
         confirmButton={Button(onClick={discard=false;save()}){Text("Сохранить")}},dismissButton={OutlinedButton(onClick=onClose){Text("Выйти без сохранения")}},extraButton={TextButton(onClick={discard=false}){Text("Продолжить")}},stackActions=true)
 }
-@Composable private fun DateEditor(initial:LocalDate,onClose:()->Unit,onSave:(LocalDate)->Unit){
+@Composable internal fun DateEditor(initial:LocalDate,onClose:()->Unit,onSave:(LocalDate)->Unit){
     var selected by remember{mutableStateOf(initial)};var month by remember{mutableStateOf(YearMonth.from(initial))}
     var text by remember{mutableStateOf(initial.toString())}
     DiaryDialog(onDismissRequest=onClose,title={Text("Выбрать дату")},text={Column{
