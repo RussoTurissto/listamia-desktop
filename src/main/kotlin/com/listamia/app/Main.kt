@@ -529,9 +529,9 @@ private fun WindowScope.Diary(store: DiaryStore, windowState: WindowState, onExi
                 // request after a different day or its loaded content is committed.
                 // No continuous timer, frame loop, resize, or window recreation.
                 LaunchedEffect(page) {
-                    if(window.isShowing && !window.isMinimized) {
+                    if(window.isShowing && !windowState.isMinimized) {
                         SwingUtilities.invokeLater {
-                            if(window.isShowing && !window.isMinimized && pageState.value==page) {
+                            if(window.isShowing && !windowState.isMinimized && pageState.value==page) {
                                 window.contentPane.repaint()
                                 window.repaint()
                             }
