@@ -366,7 +366,15 @@ private fun launchDiary(instance: DesktopInstance, smoke: Boolean, startHidden: 
                     val task = TaskEntity.create(now.toLocalDate(), title, TaskCategory.WORK,
                         now = System.currentTimeMillis() - 120000).copy(reminderMinute = now.hour * 60 + now.minute)
                     store.save(task)
-                    withTimeout(40000) { snapshotFlow { reminderMessages }.first { title in it } }
+                    store.save(TaskEntity.create(now.toLocalDate().minusDays(1),"Проверка невыполненной задачи",TaskCategory.WORK))
+                    DailyReminderSettings.write(store,DailyReminderSettings(morning=true,
+                        morningMinute=now.hour*60+now.minute,overdue=true,overdueMinute=now.hour*60+now.minute,
+                        overdueAnchor=now.toLocalDate().toEpochDay()))
+                    withTimeout(40000) { snapshotFlow { reminderMessages }.first { messages ->
+                        title in messages && messages.any { it.startsWith("Утренняя сводка:") } &&
+                            messages.any { it.startsWith("Невыполненных задач:") }
+                    } }
+                    log += "Daily reminders: morning and overdue notification processed with window hidden"
                     check(!window.isShowing) { "Reminder unexpectedly showed the hidden window" }
                     log += "Scheduled reminder: stored task processed with window hidden"
                     val children = List(2) { ProcessBuilder(exe, "--ci-resize-smoke").start() }
@@ -689,7 +697,9 @@ private fun CalendarPane(month: YearMonth, selected: LocalDate, onMonth: (YearMo
                         val active = date == selected
                         Box(Modifier.size(28.dp).clip(RoundedCornerShape(7.dp))
                             .background(if(active) MaterialTheme.colorScheme.primary else Color.Transparent)
-                            .clickable { onDay(date) },contentAlignment = Alignment.Center) {
+                            .clickable { onDay(date) }.semantics {
+                                contentDescription = date.format(dateFormat) + if(date in markedDays) ", есть задачи" else ""
+                            },contentAlignment = Alignment.Center) {
                             val ink=if(active) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.primary
                             Column(horizontalAlignment=Alignment.CenterHorizontally,verticalArrangement=Arrangement.Center) {
                                 Text(date.dayOfMonth.toString(),fontSize=12.sp,lineHeight=14.sp,color=if(active) ink else MaterialTheme.colorScheme.onSurface)

@@ -53,6 +53,7 @@ jobs:
             if (@($lines | Where-Object { $_ -like 'Locale smoke:*' }).Count -ne 1) { throw 'Missing Russian locale check' }
             if (@($lines | Where-Object { $_ -like 'Camera enumeration:*' }).Count -ne 1) { throw 'Missing camera enumeration check' }
             if (@($lines | Where-Object { $_ -like 'Display refresh:*' }).Count -ne 1) { throw 'Missing display refresh report' }
+            if (@($lines | Where-Object { $_ -like 'Daily reminders:*' }).Count -ne 1) { throw 'Missing hidden-window daily reminder checks' }
             if (-not ($lines -like 'Pointer smoke skipped:*')) {
               if (@($lines | Where-Object { $_ -like 'Pointer resize:*' }).Count -ne 1 -or @($lines | Where-Object { $_ -like 'Pointer drag:*' }).Count -ne 1 -or @($lines | Where-Object { $_ -like 'Pointer double click:*' }).Count -ne 1) { throw 'Missing actual pointer checks' }
             }

@@ -38,11 +38,11 @@ internal fun PaperclipAction(count:Int,rowHeight:Dp,onClick:()->Unit) {
                 val w=size.width; val h=size.height; val stroke=1.6.dp.toPx()
                 val path=androidx.compose.ui.graphics.Path().apply {
                     moveTo(w*.37f,h*.70f); lineTo(w*.73f,h*.34f)
-                    quadraticTo(w*.87f,h*.20f,w*.73f,h*.08f)
-                    quadraticTo(w*.60f,-h*.02f,w*.47f,h*.12f)
-                    lineTo(w*.13f,h*.46f); quadraticTo(-w*.03f,h*.65f,w*.14f,h*.82f)
-                    quadraticTo(w*.31f,h*.99f,w*.49f,h*.82f)
-                    lineTo(w*.86f,h*.45f); quadraticTo(w*.93f,h*.35f,w*.84f,h*.28f)
+                    cubicTo(w*.83f,h*.24f,w*.81f,h*.14f,w*.73f,h*.08f)
+                    cubicTo(w*.64f,h*.01f,w*.55f,h*.04f,w*.47f,h*.12f)
+                    lineTo(w*.13f,h*.46f); cubicTo(w*.02f,h*.57f,w*.03f,h*.71f,w*.14f,h*.82f)
+                    cubicTo(w*.25f,h*.93f,w*.38f,h*.93f,w*.49f,h*.82f)
+                    lineTo(w*.86f,h*.45f); cubicTo(w*.91f,h*.40f,w*.90f,h*.33f,w*.84f,h*.28f)
                 }
                 drawPath(path,tint,style=Stroke(stroke,cap=StrokeCap.Round))
             }
