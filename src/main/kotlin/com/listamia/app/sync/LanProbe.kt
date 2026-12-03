@@ -24,6 +24,7 @@ import java.security.cert.X509Certificate
 import java.util.Base64
 import java.util.HexFormat
 import java.util.concurrent.atomic.AtomicReference
+import java.util.concurrent.atomic.AtomicLong
 import kotlin.concurrent.thread
 import javax.net.ssl.KeyManagerFactory
 import javax.net.ssl.SSLContext
@@ -36,6 +37,7 @@ internal class LanProbe private constructor(
     private val host: String,
     private val fingerprint: ByteArray,
     private val access: LanPhoneAccess,
+    private val lastContact: AtomicLong,
 ) : AutoCloseable {
     fun newPairingCode(): LanPairingCode {
         val port = server.localPort
@@ -50,7 +52,8 @@ internal class LanProbe private constructor(
     fun hasInvitation(): Boolean = access.hasInvitation()
     fun cancelInvitation() = access.cancelInvitation()
     fun hasPhone(): Boolean = access.hasPhone()
-    fun removePhone() = access.removePhone()
+    fun removePhone() { access.removePhone(); lastContact.set(0L) }
+    fun lastContactMillis(): Long = lastContact.get()
 
     override fun close() {
         access.cancelInvitation()
@@ -90,19 +93,20 @@ internal class LanProbe private constructor(
             val pin = sha256(leaf.publicKey.encoded)
             val server = context.serverSocketFactory.createServerSocket() as SSLServerSocket
             val active = AtomicReference<Socket?>()
+            val lastContact = AtomicLong(0L)
             try {
                 server.bind(InetSocketAddress(address, port), 8)
                 thread(isDaemon = true, name = "Listamia LAN connection check") {
-                    acceptChecks(server, active, access, tasks, diary)
+                    acceptChecks(server, active, access, tasks, diary, lastContact)
                 }
             } catch (error: Exception) {
                 server.close()
                 throw error
             }
-            return LanProbe(server, active, host, pin, access)
+            return LanProbe(server, active, host, pin, access, lastContact)
         }
 
-        private fun acceptChecks(server: SSLServerSocket, active: AtomicReference<Socket?>, access: LanPhoneAccess, tasks: LanTaskStore?, diary: WindowsTaskSync) {
+        private fun acceptChecks(server: SSLServerSocket, active: AtomicReference<Socket?>, access: LanPhoneAccess, tasks: LanTaskStore?, diary: WindowsTaskSync, lastContact: AtomicLong) {
             while (!server.isClosed) {
                 val client = try { server.accept() } catch (_: IOException) { break }
                 active.set(client)
@@ -117,10 +121,14 @@ internal class LanProbe private constructor(
                                 val accepted = access.allows(input.readUTF())
                                 output.writeByte(if (accepted) 1 else 0)
                                 output.flush()
-                                if (accepted) exchangeTask(input, output, tasks, diary)
+                                if (accepted) {
+                                    lastContact.set(System.currentTimeMillis())
+                                    exchangeTask(input, output, tasks, diary)
+                                }
                             }
                             2 -> {
                                 val accepted = access.enroll(input.readUTF(), input.readUTF())
+                                if (accepted) lastContact.set(System.currentTimeMillis())
                                 output.writeByte(if (accepted) 1 else 0)
                                 output.flush()
                             }

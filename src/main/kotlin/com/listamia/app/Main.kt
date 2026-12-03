@@ -425,7 +425,8 @@ private fun WindowScope.Diary(store: DiaryStore, windowState: WindowState, onExi
     var month by remember { mutableStateOf(YearMonth.from(selected)) }
     var categories by remember(store) { mutableStateOf(store.categories()) }
     var rows by remember { mutableStateOf(emptyList<TaskEntity>()) }
-    var note by remember { mutableStateOf("") }
+    var noteSnapshot by remember { mutableStateOf<Pair<LocalDate, String>?>(null) }
+    val note = noteSnapshot?.takeIf { it.first == selected }?.second.orEmpty()
     var appearance by remember { mutableStateOf(runCatching { Appearance.read(store) }.getOrDefault(Appearance())) }
     val effectiveAppearance=smokeAppearance?:appearance
     val darkMode = effectiveAppearance.dark
@@ -451,10 +452,18 @@ private fun WindowScope.Diary(store: DiaryStore, windowState: WindowState, onExi
     DisposableEffect(store) {
         onDispose { runCatching { store.setPreference("window.panelWidth",latestPanel.toString()) } }
     }
-    fun refresh() { rows = store.tasks(); note = store.note(selected.toEpochDay())?.content.orEmpty() }
+    fun refresh() {
+        val day = selected
+        rows = store.tasks()
+        noteSnapshot = day to store.note(day.toEpochDay())?.content.orEmpty()
+    }
     fun attempt(action: () -> Unit) { try { action() } catch(e: Exception) { error = e.message ?: "Не удалось выполнить действие" } }
-    fun select(day: LocalDate) { selected = day; month = YearMonth.from(day) }
-    LaunchedEffect(selected) { attempt { refresh() } }
+    fun select(day: LocalDate) {
+        selected = day
+        month = YearMonth.from(day)
+        attempt { refresh() }
+    }
+    LaunchedEffect(store) { attempt { refresh() } }
     LaunchedEffect(store, selected) {
         store.taskSync.updates.collect { attempt { categories = store.categories(); refresh() } }
     }
@@ -466,7 +475,7 @@ private fun WindowScope.Diary(store: DiaryStore, windowState: WindowState, onExi
         listOf("Приоритетные" to tasks.filter { it.priority }) + categories.map { it.title to byCategory[it.id].orEmpty() }
     }
     val completed = remember(tasks) { tasks.count { it.status == TaskStatus.DONE } }
-    val dateTitle = remember(selected) { selected.format(dateFormat).replaceFirstChar { it.titlecase(ru) } }
+    val dateTitle = selected.format(dateFormat).replaceFirstChar { it.titlecase(ru) }
     val coverBrush = remember { Brush.linearGradient(listOf(Color(0xff435b43),Color(0xff819477))) }
     MaterialTheme(colorScheme = if(darkMode) dark else light) {
       CompositionLocalProvider(LocalAppearance provides effectiveAppearance, LocalDiaryDialogSize provides windowState.size) {
@@ -498,6 +507,7 @@ private fun WindowScope.Diary(store: DiaryStore, windowState: WindowState, onExi
                 val sideWidth = (metrics.drawerWidth * (1f-dock) + metrics.panelWidth*dock).dp
                 val pageStart = ((metrics.panelWidth+8f)*dock).dp
                 val density = LocalDensity.current
+                key(selected) {
                 Column(Modifier.fillMaxSize().padding(start=pageStart).clip(RoundedCornerShape(14.dp)).background(MaterialTheme.colorScheme.surface)) {
                     Box(Modifier.fillMaxWidth().background(coverBrush)) {
                     val header = effectiveAppearance.header
@@ -562,6 +572,7 @@ private fun WindowScope.Diary(store: DiaryStore, windowState: WindowState, onExi
                         }
                     }
                 }
+                }
                 if (compact && visible > 0.001f) {
                     Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha=0.25f*visible)).clickable { drawerOpen=false })
                 }
@@ -612,7 +623,7 @@ private fun WindowScope.Diary(store: DiaryStore, windowState: WindowState, onExi
             onClose = { creating = false; editor = null },onSaved = { attempt{refresh()}; creating=false; editor=null })
         if(editingNote) NoteEditorDialog(store,selected,note,dialogHeight,
             onClose = { attempt{refresh()}; editingNote=false },
-            onDay = { day -> select(day); attempt{refresh()} })
+            onDay = { day -> select(day) })
         if(showReminders&&reminderMessages.isNotEmpty()&&!creating&&editor==null&&!editingNote&&!settingsOpen&&!devicesOpen&&!backupOpen&&deleting==null&&error==null) {
             DiaryDialog(onDismissRequest=dismissReminders,title={Text("Напоминания")},
                 text={Column(Modifier.heightIn(max=dialogHeight).verticalScroll(rememberScrollState())){reminderMessages.forEach{Text(it)}}},
