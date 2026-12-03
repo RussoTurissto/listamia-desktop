@@ -52,12 +52,21 @@ $template=$template.Replace('<ComponentGroupRef Id="Files"/>','<ComponentGroupRe
 $oldSequence='<RemoveExistingProducts Before="CostInitialize"/>'
 if (-not $template.Contains($oldSequence)) { throw 'Unexpected jpackage upgrade sequence' }
 $template=$template.Replace($oldSequence,'<RemoveExistingProducts After="InstallValidate"/>')
+# jpackage enables downgrades for prebuilt app images. Keep newer installations
+# registered and refuse them before the migration helper touches the profile.
+$downgradeTest='<?ifdef JpAllowDowngrades ?>'
+$downgradeMinimum='IncludeMinimum="$(var.JpUpgradeVersionOnlyDetectDowngrade)"'
+if (-not $template.Contains($downgradeTest) -or -not $template.Contains($downgradeMinimum)) {
+    throw 'Unexpected jpackage downgrade configuration'
+}
+$template=$template.Replace($downgradeTest,"<?undef JpAllowDowngrades?>`n  $downgradeTest")
+$template=$template.Replace($downgradeMinimum,'IncludeMinimum="no"')
 $template=$template.Replace('$(var.JpAppDescription)','Личный ежедневник')
 $template=$template.Replace('JpProductLanguage=1033','JpProductLanguage=1049').Replace('<Product','<Product Codepage="1251"').Replace('<Package','<Package SummaryCodepage="1251"')
 [IO.File]::WriteAllText("$resources\main.wxs",$template)
 $msiDir=Join-Path $Work 'msi'
 New-Item -ItemType Directory -Force $msiDir | Out-Null
-& "$jdk\bin\jpackage.exe" --verbose --type msi --name Listamia --app-image $Image --dest $msiDir --app-version 0.2.4 --icon "$root\assets\listamia.ico" --vendor Listamia --description 'Listamia personal diary' --win-menu --win-menu-group Listamia --win-shortcut --win-shortcut-prompt --win-per-user-install --win-upgrade-uuid 'a9152aa0-5878-47d1-9799-72c1c06ff90a' --resource-dir $resources --temp "$Work\build"
+& "$jdk\bin\jpackage.exe" --verbose --type msi --name Listamia --app-image $Image --dest $msiDir --app-version 0.4.0 --icon "$root\assets\listamia.ico" --vendor Listamia --description 'Listamia personal diary' --win-menu --win-menu-group Listamia --win-shortcut --win-shortcut-prompt --win-per-user-install --win-upgrade-uuid 'a9152aa0-5878-47d1-9799-72c1c06ff90a' --resource-dir $resources --temp "$Work\build"
 if ($LASTEXITCODE) { throw "Не удалось создать установщик. Код $LASTEXITCODE" }
 
 $msi=@(Get-ChildItem -LiteralPath $msiDir -Filter *.msi -File)

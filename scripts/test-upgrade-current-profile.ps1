@@ -1,11 +1,18 @@
-param([Parameter(Mandatory)][string]$Installer)
+param(
+    [Parameter(Mandatory)][string]$Installer,
+    [Parameter(Mandatory)][ValidateSet('0.2.3','0.2.4')][string]$PreviousVersion
+)
 $ErrorActionPreference='Stop'
 if ($env:RUNNER_ENVIRONMENT -ne 'github-hosted') { throw 'Upgrade test requires a disposable GitHub runner' }
-$dir=Join-Path $env:RUNNER_TEMP ('diary-upgrade-023-'+[Guid]::NewGuid().ToString('N'))
+$dir=Join-Path $env:RUNNER_TEMP ("diary-upgrade-$PreviousVersion-"+[Guid]::NewGuid().ToString('N'))
 New-Item -ItemType Directory $dir | Out-Null
-$previous=Join-Path $dir 'v023.exe'
-Invoke-WebRequest 'https://github.com/RussoTurissto/listamia-desktop/releases/download/v0.2.3/Listamia.exe' -OutFile $previous
-if ((Get-FileHash $previous).Hash -ne '89D07843012F36082DB3EF5C6FABC7D028ACC7F56378B781CEBED2E3532BF264') { throw 'Unexpected 0.2.3 digest' }
+$previous=Join-Path $dir 'previous.exe'
+$digest=@{
+    '0.2.3'='89D07843012F36082DB3EF5C6FABC7D028ACC7F56378B781CEBED2E3532BF264'
+    '0.2.4'='75762604D3A5E676CE543807E02AAA1A13CFDE9F8EE1938E48E0B3214D8E8511'
+}
+Invoke-WebRequest "https://github.com/RussoTurissto/listamia-desktop/releases/download/v$PreviousVersion/Listamia.exe" -OutFile $previous
+if ((Get-FileHash $previous).Hash -ne $digest[$PreviousVersion]) { throw "Unexpected $PreviousVersion digest" }
 function Installed {
     $roots=@('HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*','HKLM:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*')
     @(Get-ItemProperty $roots -ErrorAction SilentlyContinue | Where-Object DisplayName -eq Listamia)
@@ -45,7 +52,7 @@ function Locked {
     catch [IO.IOException] { return $true }
 }
 function StartTray([string]$exe) {
-    $p=Start-Process -FilePath $exe -ArgumentList @('--startup','--tray') -PassThru
+    $p=Start-Process -FilePath $exe -ArgumentList @('--startup','--tray') -WindowStyle Hidden -PassThru
     try {
         $limit=(Get-Date).AddSeconds(30)
         while (-not (Locked) -and (Get-Date) -lt $limit -and -not $p.HasExited) { Start-Sleep -Milliseconds 150 }
@@ -55,21 +62,26 @@ function StartTray([string]$exe) {
     } catch { if(-not $p.HasExited){$p.Kill($true);[void]$p.WaitForExit(15000)};$p.Dispose();throw }
 }
 if (@(Installed).Count -ne 0) { throw 'Previous installer test left an installation' }
-if (Test-Path -LiteralPath $profile) { throw '0.2.3 scenario requires a fresh synthetic profile' }
+if (Test-Path -LiteralPath $profile) { throw 'Upgrade scenario requires a fresh synthetic profile' }
 # The released 0.2.3 helper executes before CostFinalize. Its unattended
 # initial install needs an explicit target, equivalent to choosing a folder in UI.
 $oldTarget=Join-Path $env:LOCALAPPDATA 'Listamia'
-Install $previous 'old023.log' 0 @("INSTALLDIR=$oldTarget")
+Install $previous 'previous.log' 0 @("INSTALLDIR=$oldTarget")
 $old=@(Installed)
-if ($old.Count -ne 1 -or $old[0].DisplayVersion -ne '0.2.3') { throw 'Expected actual 0.2.3 installation' }
+if ($old.Count -ne 1 -or $old[0].DisplayVersion -ne $PreviousVersion) { throw "Expected actual $PreviousVersion installation" }
 $oldExe=Join-Path $old[0].InstallLocation 'Listamia.exe'
 $p=StartTray $oldExe
 try {
-    Install $Installer 'blocked.log' 1602
-    if ($p.HasExited -or -not (Locked)) { throw 'Old running diary was terminated by installer' }
-    $still=@(Installed)
-    if ($still.Count -ne 1 -or $still[0].DisplayVersion -ne '0.2.3') { throw 'Blocked upgrade modified installation' }
-    Write-Host 'PASS: old tray process protected; installer refused to modify files.'
+    if ($PreviousVersion -eq '0.2.3') {
+        Install $Installer 'blocked.log' 1602
+        if ($p.HasExited -or -not (Locked)) { throw 'Old running diary was terminated by installer' }
+        $still=@(Installed)
+        if ($still.Count -ne 1 -or $still[0].DisplayVersion -ne $PreviousVersion) { throw 'Blocked upgrade modified installation' }
+        Write-Host 'PASS: old tray process protected; installer refused to modify files.'
+    } else {
+        New-Item -ItemType File -Path $request -ErrorAction Stop | Out-Null
+        if (-not $p.WaitForExit(15000) -or $p.ExitCode -ne 0 -or (Locked)) { throw 'Previous release failed cooperative shutdown' }
+    }
 } finally {
     # Old 0.2.3 cannot receive the new cooperative shutdown request. This is
     # disposable CI cleanup only, never the product installer behavior.
@@ -90,9 +102,9 @@ New-Item -ItemType Directory -Force $attachmentDir | Out-Null
 $attachment=Join-Path $attachmentDir 'ci-upgrade-preserved.txt'
 'CI test attachment' | Set-Content -LiteralPath $attachment -Encoding utf8
 $attachmentHash=(Get-FileHash -LiteralPath $attachment).Hash
-Install $Installer 'upgrade024.log'
+Install $Installer 'upgrade.log'
 $new=@(Installed)
-if ($new.Count -ne 1 -or $new[0].DisplayVersion -ne '0.2.4' -or $new[0].InstallLocation -ne $old[0].InstallLocation) { throw 'Incorrect 0.2.4 upgrade registration' }
+if ($new.Count -ne 1 -or $new[0].DisplayVersion -ne '0.4.0' -or $new[0].InstallLocation -ne $old[0].InstallLocation) { throw 'Incorrect 0.4.0 upgrade registration' }
 if ((Get-FileHash -LiteralPath $env:DIARY_TEST_DB).Hash -ne $before) { throw 'Current diary modified by installer' }
 if ((Get-FileHash -LiteralPath $attachment).Hash -ne $attachmentHash) { throw 'Attachment modified by installer' }
 $p=StartTray (Join-Path $new[0].InstallLocation 'Listamia.exe')
@@ -103,7 +115,7 @@ try {
         if ($p.WaitForExit(2000)) { break }
     }
     if (-not $p.HasExited -or $p.ExitCode -ne 0 -or (Locked)) { throw 'Cooperative tray shutdown failed' }
-    Write-Host 'PASS: 0.2.4 closed gracefully in tray and released profile lock.'
+    Write-Host 'PASS: 0.4.0 closed gracefully in tray and released profile lock.'
 } finally {
     if (-not $p.HasExited) { $p.Kill($true); [void]$p.WaitForExit(15000) }
     $p.Dispose()
@@ -117,17 +129,25 @@ with sqlite3.connect(os.environ['DIARY_TEST_DB']) as db:
 '@ | python -
 if ($LASTEXITCODE) { throw 'Current diary did not retain settings after restart' }
 $p=Start-Process msiexec.exe -ArgumentList @('/x',$new[0].PSChildName,'/qn','/norestart') -PassThru -Wait -WindowStyle Hidden
-if ($p.ExitCode -ne 0 -or @(Installed).Count -ne 0) { throw '0.2.4 uninstall failed' }
+if ($p.ExitCode -ne 0 -or @(Installed).Count -ne 0) { throw '0.4.0 uninstall failed' }
 if ((Get-FileHash -LiteralPath $attachment).Hash -ne $attachmentHash) { throw 'Uninstall modified attachment' }
-Write-Host 'PASS: 0.2.3 -> 0.2.4, running tray protection, database, attachment, settings, cooperative shutdown and uninstall.'
+Write-Host "PASS: $PreviousVersion -> 0.4.0, database, attachments, settings and tray shutdown."
 
 # Check clean installation without a supplied INSTALLDIR, retaining an existing
 # data profile as a real user would after uninstalling the application.
 $afterUninstall=(Get-FileHash -LiteralPath $env:DIARY_TEST_DB).Hash
-Install $Installer 'fresh024.log'
+Install $Installer 'fresh.log'
 $fresh=@(Installed)
-if ($fresh.Count -ne 1 -or $fresh[0].DisplayVersion -ne '0.2.4') { throw 'Fresh 0.2.4 installation failed' }
+if ($fresh.Count -ne 1 -or $fresh[0].DisplayVersion -ne '0.4.0') { throw 'Fresh 0.4.0 installation failed' }
 if ((Get-FileHash -LiteralPath $env:DIARY_TEST_DB).Hash -ne $afterUninstall) { throw 'Fresh install modified existing diary' }
 $p=Start-Process msiexec.exe -ArgumentList @('/x',$fresh[0].PSChildName,'/qn','/norestart') -PassThru -Wait -WindowStyle Hidden
 if ($p.ExitCode -ne 0 -or @(Installed).Count -ne 0) { throw 'Fresh installation uninstall failed' }
-Write-Host 'PASS: fresh 0.2.4 installation without explicit target and existing profile preservation.'
+Write-Host 'PASS: fresh 0.4.0 installation without explicit target and existing profile preservation.'
+if ($PreviousVersion -eq '0.2.3') {
+    $fixture=Get-Item -LiteralPath $profile
+    $base=(Resolve-Path -LiteralPath $env:LOCALAPPDATA).Path
+    if ($fixture.FullName -ne (Join-Path $base 'ListamiaData') -or
+        ($fixture.Attributes -band [IO.FileAttributes]::ReparsePoint)) { throw 'Unsafe test profile isolation' }
+    $archive=Join-Path (Resolve-Path -LiteralPath $dir).Path 'ListamiaData'
+    Move-Item -LiteralPath $fixture.FullName -Destination $archive
+}

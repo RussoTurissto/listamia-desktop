@@ -314,21 +314,23 @@ internal fun annotated(value:String,highlight:Color=Color(0xFFDBC36A)):Annotated
 }
 @Composable internal fun SettingsDialog(a:Appearance,onChange:(Appearance)->Unit,height:Dp,onUpdates:()->Unit,
     onDevices:()->Unit,onClose:()->Unit,version:String,store:DiaryStore,
-    categories:List<com.listamia.app.data.DiaryCategory>,onCategoriesChanged:()->Unit) {
+    categories:List<com.listamia.app.data.DiaryCategory>,lanProbe:LanProbeState?=null,onBackup:()->Unit={},onCategoriesChanged:()->Unit) {
     var section by remember { mutableStateOf("") }
     var colorTarget by remember { mutableStateOf<String?>(null) }
     fun back() { if(colorTarget!=null)colorTarget=null else if(section.isEmpty())onClose()else section="" }
     val target=colorTarget
     val targetSection=HeadingSection.entries.firstOrNull{it.name==target}
-    val options=listOf("Бумага и блокнот","Шрифты записей","Шрифты заголовков","Цвет чернил","Цвет заголовков","Тема приложения","Верхняя заставка","Категории задач","Запуск приложения","Устройства","Обновления")
+    val options=listOf("Бумага и блокнот","Шрифты записей","Шрифты заголовков","Цвет чернил","Цвет заголовков","Тема приложения","Верхняя заставка","Категории задач","Запуск приложения","Устройства","Резервные копии","Обновления") +
+        listOfNotNull("Подключение Android".takeIf { lanProbe != null })
     DiaryDialog(onDismissRequest=::back,title={Text(if(target!=null)targetSection?.label ?: "Общий цвет" else section.ifEmpty{"Настройки"})},
         text={val menuScroll=key(section,target){rememberScrollState()};Column(Modifier.fillMaxWidth().heightIn(max=height).verticalScroll(menuScroll),verticalArrangement=Arrangement.spacedBy(8.dp)){
             when(section) {
-                ""->{options.forEach{label->OutlinedButton(onClick={when(label){"Обновления"->{onClose();onUpdates()};"Устройства"->{onClose();onDevices()};else->section=label}},modifier=Modifier.fillMaxWidth()){Text(label)}};Text("Windows · "+version)}
+                ""->{options.forEach{label->OutlinedButton(onClick={when(label){"Обновления"->{onClose();onUpdates()};"Устройства"->{onClose();onDevices()};"Резервные копии"->{onClose();onBackup()};else->section=label}},modifier=Modifier.fillMaxWidth()){Text(label)}};Text("Windows · "+version)}
                 "Верхняя заставка" -> HeaderSettings(a,onChange)
                 "Категории задач" -> CategorySettings(store,categories,onCategoriesChanged)
                 "Запуск приложения" -> StartupSettings()
-                "Бумага и блокнот"->{Paper.entries.forEach{paper->Row(Modifier.fillMaxWidth().clickable{onChange(a.copy(paper=paper))}){RadioButton(a.paper==paper,{onChange(a.copy(paper=paper))});Text(paper.label,Modifier.padding(top=12.dp))}};Row{Checkbox(a.texture,{onChange(a.copy(texture=it))});Text("Текстура бумаги",Modifier.padding(top=12.dp))};AppearancePreview(a)}
+                "Подключение Android" -> lanProbe?.let { LanProbeSettings(it) }
+                "Бумага и блокнот"->{Paper.entries.forEach{paper->Row(Modifier.fillMaxWidth().clickable{onChange(a.copy(paper=paper))}){RadioButton(a.paper==paper,{onChange(a.copy(paper=paper))});Text(paper.label,Modifier.padding(top=12.dp))}};Row{RoundCheckbox(a.texture,{onChange(a.copy(texture=it))});Text("Текстура бумаги",Modifier.padding(top=12.dp))};AppearancePreview(a)}
                 "Шрифты записей","Шрифты заголовков"->{val heading=section=="Шрифты заголовков";val hand=if(heading)a.headingHandwriting else a.handwriting
                     listOf(false,true).forEach{h->Row(Modifier.fillMaxWidth().clickable{onChange(if(heading)a.copy(headingHandwriting=h)else a.copy(handwriting=h))}){RadioButton(hand==h,{onChange(if(heading)a.copy(headingHandwriting=h)else a.copy(handwriting=h))});Text(if(h)"Рукописный"else"Печатный",Modifier.padding(top=12.dp),fontFamily=if(h)Handwriting else FontFamily.Default,fontSize=20.sp,fontWeight=if(heading)FontWeight.Bold else FontWeight.Normal)}};AppearancePreview(a)}
                 "Цвет чернил"->{Ink.entries.forEach{ink->Row{RadioButton(a.ink==ink,{onChange(a.copy(ink=ink))});Text(ink.label,Modifier.padding(top=12.dp),color=Color(if(a.dark)ink.dark else ink.light))}};AppearancePreview(a)}

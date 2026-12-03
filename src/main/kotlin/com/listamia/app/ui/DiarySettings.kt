@@ -124,7 +124,7 @@ internal fun StartupSettings() {
             enabled=next; tray=hidden; error=null
         } catch(e:Exception) { error=e.localizedMessage }
     }
-    Row(verticalAlignment=Alignment.CenterVertically) { Checkbox(enabled,{update(it,tray)});Text("Запускать вместе с Windows") }
-    Row(verticalAlignment=Alignment.CenterVertically) { Checkbox(tray,{update(enabled,it)},enabled=enabled);Text("Запускать в системный трей") }
+    Row(verticalAlignment=Alignment.CenterVertically) { RoundCheckbox(enabled,{update(it,tray)});Text("Запускать вместе с Windows") }
+    Row(verticalAlignment=Alignment.CenterVertically) { RoundCheckbox(tray,{update(enabled,it)},enabled=enabled);Text("Запускать в системный трей") }
     error?.let { Text(it,color=MaterialTheme.colorScheme.error) }
 }
