@@ -54,6 +54,7 @@ jobs:
             if (@($lines | Where-Object { $_ -like 'Camera enumeration:*' }).Count -ne 1) { throw 'Missing camera enumeration check' }
             if (@($lines | Where-Object { $_ -like 'Display refresh:*' }).Count -ne 1) { throw 'Missing display refresh report' }
             if (@($lines | Where-Object { $_ -like 'Daily reminders:*' }).Count -ne 1) { throw 'Missing hidden-window daily reminder checks' }
+            if (@($lines | Where-Object { $_ -like 'Calendar pixels:*' }).Count -ne 2 -or @($lines | Where-Object { $_ -like 'Calendar month:*' }).Count -ne 1 -or @($lines | Where-Object { $_ -like 'Calendar compact:*' }).Count -ne 1) { throw 'Incomplete native calendar navigation checks' }
             if (-not ($lines -like 'Pointer smoke skipped:*')) {
               if (@($lines | Where-Object { $_ -like 'Pointer resize:*' }).Count -ne 1 -or @($lines | Where-Object { $_ -like 'Pointer drag:*' }).Count -ne 1 -or @($lines | Where-Object { $_ -like 'Pointer double click:*' }).Count -ne 1) { throw 'Missing actual pointer checks' }
             }
@@ -98,6 +99,7 @@ jobs:
           ./scripts/test-upgrade-current-profile.ps1 -Installer $installer[0].FullName -PreviousVersion '0.4.0'
           ./scripts/test-upgrade-current-profile.ps1 -Installer $installer[0].FullName -PreviousVersion '0.4.1'
           ./scripts/test-upgrade-current-profile.ps1 -Installer $installer[0].FullName -PreviousVersion '0.4.2'
+          ./scripts/test-upgrade-current-profile.ps1 -Installer $installer[0].FullName -PreviousVersion '0.4.3'
       - name: Sign launcher and package signed Windows installer
         timeout-minutes: 25
         if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
@@ -117,6 +119,7 @@ jobs:
           ./scripts/test-upgrade-current-profile.ps1 -Installer (Resolve-Path dist/Listamia.exe) -PreviousVersion '0.4.0'
           ./scripts/test-upgrade-current-profile.ps1 -Installer (Resolve-Path dist/Listamia.exe) -PreviousVersion '0.4.1'
           ./scripts/test-upgrade-current-profile.ps1 -Installer (Resolve-Path dist/Listamia.exe) -PreviousVersion '0.4.2'
+          ./scripts/test-upgrade-current-profile.ps1 -Installer (Resolve-Path dist/Listamia.exe) -PreviousVersion '0.4.3'
       - uses: actions/upload-artifact@v4
         if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
         with:
@@ -156,7 +159,7 @@ jobs:
           test "$RELEASE_MESSAGE" = "Release Windows $version Stable"
           sha256sum --check SHA256SUMS.txt
           digest=$(sha256sum Listamia.exe | cut -d' ' -f1)
-          printf '%s\n' "Листамия $version для Windows. Метки задач в календаре, скрепки вложений, утренняя сводка и управление невыполненными задачами." '' "<!-- Listamia-Windows-InstallerVersion: $version -->" > notes.txt
+          printf '%s\n' "Листамия $version для Windows. Исправлено обновление выбранного дня в календаре: заголовок, задачи, счётчики и заметки меняются без сворачивания окна." '' "<!-- Listamia-Windows-InstallerVersion: $version -->" > notes.txt
           gh release create "v$version" Listamia.exe SHA256SUMS.txt Listamia.cer --draft --target "$GITHUB_SHA" --title "Листамия $version для Windows" --notes-file notes.txt
           id=$(gh release view "v$version" --json databaseId --jq .databaseId)
           uploaded=$(gh api "repos/$GH_REPO/releases/$id/assets" --jq '.[] | select(.name=="Listamia.exe" and .state=="uploaded") | .digest')

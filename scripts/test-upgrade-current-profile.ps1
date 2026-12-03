@@ -1,6 +1,6 @@
 param(
     [Parameter(Mandatory)][string]$Installer,
-    [Parameter(Mandatory)][ValidateSet('0.2.3','0.2.4','0.4.0','0.4.1','0.4.2')][string]$PreviousVersion
+    [Parameter(Mandatory)][ValidateSet('0.2.3','0.2.4','0.4.0','0.4.1','0.4.2','0.4.3')][string]$PreviousVersion
 )
 $ErrorActionPreference='Stop'
 $targetVersion=(Get-Content -Raw -LiteralPath (Join-Path (Split-Path $PSScriptRoot) 'version.txt')).Trim()
@@ -16,6 +16,7 @@ $digest=@{
     '0.4.0'='47658A5B46C23044023212B5AE91D04B9C5E5241219C3CA48380D9A7853B2B06'
     '0.4.1'='BE58F012925CDB742300A9F06996419D68967298504F497D6CEA4D1E69399355'
     '0.4.2'='1393C7A974E1F4A4F650A4E6DD69DB8143CDBC612F57BEE72C39A29C14AD679D'
+    '0.4.3'='E3CAB18EB5F05381ED84F28A3AA4DEF12B8FD7820449EAF2D7524779DFCBA64B'
 }
 Invoke-WebRequest "https://github.com/RussoTurissto/listamia-desktop/releases/download/v$PreviousVersion/Listamia.exe" -OutFile $previous
 if ((Get-FileHash $previous).Hash -ne $digest[$PreviousVersion]) { throw "Unexpected $PreviousVersion digest" }
