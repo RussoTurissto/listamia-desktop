@@ -5,7 +5,7 @@ plugins {
     id("org.jetbrains.kotlin.plugin.compose") version "2.1.20"
     id("org.jetbrains.compose") version "1.8.2"
 }
-version = "0.4.1"
+version = file("version.txt").readText().trim().also { require(it.matches(Regex("[0-9]+\\.[0-9]+\\.[0-9]+"))) }
 kotlin { jvmToolchain(17) }
 dependencies {
     implementation(compose.desktop.currentOs)
@@ -23,6 +23,7 @@ dependencies {
 // The publisher fingerprint is public, but must be embedded at build time.
 val publisherPin = providers.environmentVariable("LISTAMIA_WINDOWS_CERT_SHA256").orElse("")
 tasks.processResources {
+    from(project.file("version.txt")) { rename { "listamia-version.txt" } }
     inputs.property("publisherPin", publisherPin)
     filesMatching("update-publisher.sha256") {
         filter { line: String -> line.replace("UNCONFIGURED", publisherPin.get().trim().uppercase()) }

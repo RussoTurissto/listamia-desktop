@@ -11,8 +11,6 @@ using System.Windows.Forms;
 [assembly: AssemblyDescription("Установка Листамии")]
 [assembly: AssemblyCompany("Listamia")]
 [assembly: AssemblyProduct("Listamia")]
-[assembly: AssemblyVersion("0.4.0.0")]
-[assembly: AssemblyFileVersion("0.4.0.0")]
 
 internal static class Setup
 {

@@ -1,5 +1,6 @@
 param([Parameter(Mandatory)][string]$Installer)
 $ErrorActionPreference='Stop'
+$targetVersion=(Get-Content -Raw -LiteralPath (Join-Path (Split-Path $PSScriptRoot) 'version.txt')).Trim()
 if ($env:RUNNER_ENVIRONMENT -ne 'github-hosted') { throw 'Upgrade test requires a disposable GitHub runner' }
 $dir=Join-Path $env:RUNNER_TEMP ('diary-upgrade-'+[Guid]::NewGuid().ToString('N'))
 New-Item -ItemType Directory $dir | Out-Null
@@ -59,7 +60,7 @@ function Assert-Preserved {
 }
 Install $Installer 'new.log'
 $new=@(Installed)
-if ($new.Count -ne 1 -or $new[0].DisplayVersion -ne '0.4.0') { throw 'Incorrect MSI upgrade registration' }
+if ($new.Count -ne 1 -or $new[0].DisplayVersion -ne $targetVersion) { throw 'Incorrect MSI upgrade registration' }
 if ($new[0].InstallLocation -ne $old[0].InstallLocation) { throw 'Install directory changed' }
 Assert-Preserved
 $migrationLog=Join-Path $env:LOCALAPPDATA 'ListamiaData-migration.log'

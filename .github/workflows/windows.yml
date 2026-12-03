@@ -94,6 +94,8 @@ jobs:
           ./scripts/test-upgrade.ps1 -Installer $installer[0].FullName
           ./scripts/test-upgrade-current-profile.ps1 -Installer $installer[0].FullName -PreviousVersion '0.2.3'
           ./scripts/test-upgrade-current-profile.ps1 -Installer $installer[0].FullName -PreviousVersion '0.2.4'
+          ./scripts/test-upgrade-current-profile.ps1 -Installer $installer[0].FullName -PreviousVersion '0.4.0'
+          ./scripts/test-upgrade-current-profile.ps1 -Installer $installer[0].FullName -PreviousVersion '0.4.1'
       - name: Sign launcher and package signed Windows installer
         timeout-minutes: 25
         if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
@@ -110,10 +112,12 @@ jobs:
           ./scripts/test-upgrade.ps1 -Installer (Resolve-Path dist/Listamia.exe)
           ./scripts/test-upgrade-current-profile.ps1 -Installer (Resolve-Path dist/Listamia.exe) -PreviousVersion '0.2.3'
           ./scripts/test-upgrade-current-profile.ps1 -Installer (Resolve-Path dist/Listamia.exe) -PreviousVersion '0.2.4'
+          ./scripts/test-upgrade-current-profile.ps1 -Installer (Resolve-Path dist/Listamia.exe) -PreviousVersion '0.4.0'
+          ./scripts/test-upgrade-current-profile.ps1 -Installer (Resolve-Path dist/Listamia.exe) -PreviousVersion '0.4.1'
       - uses: actions/upload-artifact@v4
         if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
         with:
-          name: listamia-windows-0.4.1-signed
+          name: listamia-windows-signed
           path: dist/
           if-no-files-found: error
           retention-days: 30
@@ -126,27 +130,32 @@ jobs:
 
   publish:
     needs: windows
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && github.event.head_commit.message == 'Release Windows 0.4.1 Stable'
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && startsWith(github.event.head_commit.message, 'Release Windows ')
     runs-on: ubuntu-latest
     permissions:
       contents: write
     steps:
+      - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
         with:
-          name: listamia-windows-0.4.1-signed
+          name: listamia-windows-signed
           path: dist
       - name: Publish verified Windows installer
         working-directory: dist
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
+          RELEASE_MESSAGE: ${{ github.event.head_commit.message }}
         run: |
           set -euo pipefail
+          version=$(tr -d '\r\n' < ../version.txt)
+          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          test "$RELEASE_MESSAGE" = "Release Windows $version Stable"
           sha256sum --check SHA256SUMS.txt
           digest=$(sha256sum Listamia.exe | cut -d' ' -f1)
-          printf '%s\n' 'Листамия 0.4.1 для Windows. Обновлённое меню сопряжения и исправления переключения даты дневника.' '' '<!-- Listamia-Windows-InstallerVersion: 0.4.1 -->' > notes.txt
-          gh release create v0.4.1 Listamia.exe SHA256SUMS.txt Listamia.cer --draft --target "$GITHUB_SHA" --title 'Листамия 0.4.1 для Windows' --notes-file notes.txt
-          id=$(gh release view v0.4.1 --json databaseId --jq .databaseId)
+          printf '%s\n' "Листамия $version для Windows. Исправление обновления, проверка версии MSI и новое меню сопряжения." '' "<!-- Listamia-Windows-InstallerVersion: $version -->" > notes.txt
+          gh release create "v$version" Listamia.exe SHA256SUMS.txt Listamia.cer --draft --target "$GITHUB_SHA" --title "Листамия $version для Windows" --notes-file notes.txt
+          id=$(gh release view "v$version" --json databaseId --jq .databaseId)
           uploaded=$(gh api "repos/$GH_REPO/releases/$id/assets" --jq '.[] | select(.name=="Listamia.exe" and .state=="uploaded") | .digest')
           test "$uploaded" = "sha256:$digest"
-          gh release edit v0.4.1 --draft=false --latest
+          gh release edit "v$version" --draft=false --latest

@@ -15,8 +15,10 @@ import java.util.Base64
 import java.util.concurrent.TimeUnit
 
 object UpdateVersion {
-    const val DISPLAY = "0.4.1"
-    const val INSTALLER = "0.4.1"
+    val DISPLAY: String = requireNotNull(UpdateVersion::class.java.getResourceAsStream("/listamia-version.txt")) {
+        "Missing application version resource"
+    }.bufferedReader().use { it.readText().trim() }
+    val INSTALLER: String = DISPLAY
 }
 
 internal data class Version(val major: Int, val minor: Int, val patch: Int, val rc: Int?) : Comparable<Version> {

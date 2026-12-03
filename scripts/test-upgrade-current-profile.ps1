@@ -1,8 +1,11 @@
 param(
     [Parameter(Mandatory)][string]$Installer,
-    [Parameter(Mandatory)][ValidateSet('0.2.3','0.2.4')][string]$PreviousVersion
+    [Parameter(Mandatory)][ValidateSet('0.2.3','0.2.4','0.4.0','0.4.1')][string]$PreviousVersion
 )
 $ErrorActionPreference='Stop'
+$targetVersion=(Get-Content -Raw -LiteralPath (Join-Path (Split-Path $PSScriptRoot) 'version.txt')).Trim()
+# Published 0.4.1 mistakenly carries MSI ProductVersion 0.4.0.
+$registeredPrevious=if ($PreviousVersion -eq '0.4.1') { '0.4.0' } else { $PreviousVersion }
 if ($env:RUNNER_ENVIRONMENT -ne 'github-hosted') { throw 'Upgrade test requires a disposable GitHub runner' }
 $dir=Join-Path $env:RUNNER_TEMP ("diary-upgrade-$PreviousVersion-"+[Guid]::NewGuid().ToString('N'))
 New-Item -ItemType Directory $dir | Out-Null
@@ -10,6 +13,8 @@ $previous=Join-Path $dir 'previous.exe'
 $digest=@{
     '0.2.3'='89D07843012F36082DB3EF5C6FABC7D028ACC7F56378B781CEBED2E3532BF264'
     '0.2.4'='75762604D3A5E676CE543807E02AAA1A13CFDE9F8EE1938E48E0B3214D8E8511'
+    '0.4.0'='47658A5B46C23044023212B5AE91D04B9C5E5241219C3CA48380D9A7853B2B06'
+    '0.4.1'='BE58F012925CDB742300A9F06996419D68967298504F497D6CEA4D1E69399355'
 }
 Invoke-WebRequest "https://github.com/RussoTurissto/listamia-desktop/releases/download/v$PreviousVersion/Listamia.exe" -OutFile $previous
 if ((Get-FileHash $previous).Hash -ne $digest[$PreviousVersion]) { throw "Unexpected $PreviousVersion digest" }
@@ -68,7 +73,7 @@ if (Test-Path -LiteralPath $profile) { throw 'Upgrade scenario requires a fresh 
 $oldTarget=Join-Path $env:LOCALAPPDATA 'Listamia'
 Install $previous 'previous.log' 0 @("INSTALLDIR=$oldTarget")
 $old=@(Installed)
-if ($old.Count -ne 1 -or $old[0].DisplayVersion -ne $PreviousVersion) { throw "Expected actual $PreviousVersion installation" }
+if ($old.Count -ne 1 -or $old[0].DisplayVersion -ne $registeredPrevious) { throw "Expected actual $PreviousVersion installation" }
 $oldExe=Join-Path $old[0].InstallLocation 'Listamia.exe'
 $p=StartTray $oldExe
 try {
@@ -76,7 +81,7 @@ try {
         Install $Installer 'blocked.log' 1602
         if ($p.HasExited -or -not (Locked)) { throw 'Old running diary was terminated by installer' }
         $still=@(Installed)
-        if ($still.Count -ne 1 -or $still[0].DisplayVersion -ne $PreviousVersion) { throw 'Blocked upgrade modified installation' }
+        if ($still.Count -ne 1 -or $still[0].DisplayVersion -ne $registeredPrevious) { throw 'Blocked upgrade modified installation' }
         Write-Host 'PASS: old tray process protected; installer refused to modify files.'
     } else {
         New-Item -ItemType File -Path $request -ErrorAction Stop | Out-Null
@@ -102,11 +107,17 @@ New-Item -ItemType Directory -Force $attachmentDir | Out-Null
 $attachment=Join-Path $attachmentDir 'ci-upgrade-preserved.txt'
 'CI test attachment' | Set-Content -LiteralPath $attachment -Encoding utf8
 $attachmentHash=(Get-FileHash -LiteralPath $attachment).Hash
+$syncDir=Join-Path $profile 'sync'
+New-Item -ItemType Directory -Force $syncDir | Out-Null
+$pairing=Join-Path $syncDir 'paired-phone.sha256'
+('a' * 64) | Set-Content -LiteralPath $pairing -Encoding ascii -NoNewline
+$pairingHash=(Get-FileHash -LiteralPath $pairing).Hash
 Install $Installer 'upgrade.log'
 $new=@(Installed)
-if ($new.Count -ne 1 -or $new[0].DisplayVersion -ne '0.4.0' -or $new[0].InstallLocation -ne $old[0].InstallLocation) { throw 'Incorrect 0.4.0 upgrade registration' }
+if ($new.Count -ne 1 -or $new[0].DisplayVersion -ne $targetVersion -or $new[0].InstallLocation -ne $old[0].InstallLocation) { throw 'Incorrect target upgrade registration' }
 if ((Get-FileHash -LiteralPath $env:DIARY_TEST_DB).Hash -ne $before) { throw 'Current diary modified by installer' }
 if ((Get-FileHash -LiteralPath $attachment).Hash -ne $attachmentHash) { throw 'Attachment modified by installer' }
+if ((Get-FileHash -LiteralPath $pairing).Hash -ne $pairingHash) { throw 'Pairing modified by installer' }
 $p=StartTray (Join-Path $new[0].InstallLocation 'Listamia.exe')
 try {
     $limit=(Get-Date).AddSeconds(30)
@@ -115,7 +126,7 @@ try {
         if ($p.WaitForExit(2000)) { break }
     }
     if (-not $p.HasExited -or $p.ExitCode -ne 0 -or (Locked)) { throw 'Cooperative tray shutdown failed' }
-    Write-Host 'PASS: 0.4.0 closed gracefully in tray and released profile lock.'
+    Write-Host "PASS: $targetVersion closed gracefully in tray and released profile lock."
 } finally {
     if (-not $p.HasExited) { $p.Kill($true); [void]$p.WaitForExit(15000) }
     $p.Dispose()
@@ -128,22 +139,23 @@ with sqlite3.connect(os.environ['DIARY_TEST_DB']) as db:
     assert db.execute('SELECT value FROM preferences WHERE key=?',('ci-upgrade-marker',)).fetchone()[0]=='сохранено'
 '@ | python -
 if ($LASTEXITCODE) { throw 'Current diary did not retain settings after restart' }
+if ((Get-FileHash -LiteralPath $pairing).Hash -ne $pairingHash) { throw 'Pairing modified after restart' }
 $p=Start-Process msiexec.exe -ArgumentList @('/x',$new[0].PSChildName,'/qn','/norestart') -PassThru -Wait -WindowStyle Hidden
-if ($p.ExitCode -ne 0 -or @(Installed).Count -ne 0) { throw '0.4.0 uninstall failed' }
+if ($p.ExitCode -ne 0 -or @(Installed).Count -ne 0) { throw 'Target uninstall failed' }
 if ((Get-FileHash -LiteralPath $attachment).Hash -ne $attachmentHash) { throw 'Uninstall modified attachment' }
-Write-Host "PASS: $PreviousVersion -> 0.4.0, database, attachments, settings and tray shutdown."
+Write-Host "PASS: $PreviousVersion -> $targetVersion, database, attachments, settings, pairing and tray shutdown."
 
 # Check clean installation without a supplied INSTALLDIR, retaining an existing
 # data profile as a real user would after uninstalling the application.
 $afterUninstall=(Get-FileHash -LiteralPath $env:DIARY_TEST_DB).Hash
 Install $Installer 'fresh.log'
 $fresh=@(Installed)
-if ($fresh.Count -ne 1 -or $fresh[0].DisplayVersion -ne '0.4.0') { throw 'Fresh 0.4.0 installation failed' }
+if ($fresh.Count -ne 1 -or $fresh[0].DisplayVersion -ne $targetVersion) { throw 'Fresh target installation failed' }
 if ((Get-FileHash -LiteralPath $env:DIARY_TEST_DB).Hash -ne $afterUninstall) { throw 'Fresh install modified existing diary' }
 $p=Start-Process msiexec.exe -ArgumentList @('/x',$fresh[0].PSChildName,'/qn','/norestart') -PassThru -Wait -WindowStyle Hidden
 if ($p.ExitCode -ne 0 -or @(Installed).Count -ne 0) { throw 'Fresh installation uninstall failed' }
-Write-Host 'PASS: fresh 0.4.0 installation without explicit target and existing profile preservation.'
-if ($PreviousVersion -eq '0.2.3') {
+Write-Host "PASS: fresh $targetVersion installation without explicit target and existing profile preservation."
+if (@(Installed).Count -eq 0) {
     $fixture=Get-Item -LiteralPath $profile
     $base=(Resolve-Path -LiteralPath $env:LOCALAPPDATA).Path
     if ($fixture.FullName -ne (Join-Path $base 'ListamiaData') -or
