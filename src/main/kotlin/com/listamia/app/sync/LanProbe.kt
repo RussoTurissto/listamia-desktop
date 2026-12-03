@@ -38,6 +38,7 @@ internal class LanProbe private constructor(
     private val fingerprint: ByteArray,
     private val access: LanPhoneAccess,
     private val lastContact: AtomicLong,
+    private val lastExchange: AtomicLong,
 ) : AutoCloseable {
     fun newPairingCode(): LanPairingCode {
         val port = server.localPort
@@ -52,8 +53,9 @@ internal class LanProbe private constructor(
     fun hasInvitation(): Boolean = access.hasInvitation()
     fun cancelInvitation() = access.cancelInvitation()
     fun hasPhone(): Boolean = access.hasPhone()
-    fun removePhone() { access.removePhone(); lastContact.set(0L) }
+    fun removePhone() { access.removePhone(); lastContact.set(0L); lastExchange.set(0L) }
     fun lastContactMillis(): Long = lastContact.get()
+    fun lastExchangeMillis(): Long = lastExchange.get()
 
     override fun close() {
         access.cancelInvitation()
@@ -94,19 +96,20 @@ internal class LanProbe private constructor(
             val server = context.serverSocketFactory.createServerSocket() as SSLServerSocket
             val active = AtomicReference<Socket?>()
             val lastContact = AtomicLong(0L)
+            val lastExchange = AtomicLong(0L)
             try {
                 server.bind(InetSocketAddress(address, port), 8)
                 thread(isDaemon = true, name = "Listamia LAN connection check") {
-                    acceptChecks(server, active, access, tasks, diary, lastContact)
+                    acceptChecks(server, active, access, tasks, diary, lastContact, lastExchange)
                 }
             } catch (error: Exception) {
                 server.close()
                 throw error
             }
-            return LanProbe(server, active, host, pin, access, lastContact)
+            return LanProbe(server, active, host, pin, access, lastContact, lastExchange)
         }
 
-        private fun acceptChecks(server: SSLServerSocket, active: AtomicReference<Socket?>, access: LanPhoneAccess, tasks: LanTaskStore?, diary: WindowsTaskSync, lastContact: AtomicLong) {
+        private fun acceptChecks(server: SSLServerSocket, active: AtomicReference<Socket?>, access: LanPhoneAccess, tasks: LanTaskStore?, diary: WindowsTaskSync, lastContact: AtomicLong, lastExchange: AtomicLong) {
             while (!server.isClosed) {
                 val client = try { server.accept() } catch (_: IOException) { break }
                 active.set(client)
@@ -123,12 +126,12 @@ internal class LanProbe private constructor(
                                 output.flush()
                                 if (accepted) {
                                     lastContact.set(System.currentTimeMillis())
-                                    exchangeTask(input, output, tasks, diary)
+                                    exchangeTask(input, output, tasks, diary, lastExchange)
                                 }
                             }
                             2 -> {
                                 val accepted = access.enroll(input.readUTF(), input.readUTF())
-                                if (accepted) lastContact.set(System.currentTimeMillis())
+                                if (accepted) { lastContact.set(System.currentTimeMillis()); lastExchange.set(0L) }
                                 output.writeByte(if (accepted) 1 else 0)
                                 output.flush()
                             }
@@ -147,7 +150,7 @@ internal class LanProbe private constructor(
             runCatching { server.close() }
         }
 
-        private fun exchangeTask(input: DataInputStream, output: DataOutputStream, tasks: LanTaskStore?, diary: WindowsTaskSync) {
+        private fun exchangeTask(input: DataInputStream, output: DataOutputStream, tasks: LanTaskStore?, diary: WindowsTaskSync, lastExchange: AtomicLong) {
             val command = input.read()
             if (command in 11..16) {
                 val epoch = input.readUTF()
@@ -184,6 +187,7 @@ internal class LanProbe private constructor(
                     }
                 }
                 output.flush()
+                lastExchange.set(System.currentTimeMillis())
                 return
             }
             if (command == 9 || command == 10) {
@@ -197,6 +201,7 @@ internal class LanProbe private constructor(
                 output.writeInt(payload.size)
                 output.write(payload)
                 output.flush()
+                lastExchange.set(System.currentTimeMillis())
                 return
             }
             if (command in 6..8) {
@@ -215,6 +220,7 @@ internal class LanProbe private constructor(
                 output.writeInt(payload.size)
                 output.write(payload)
                 output.flush()
+                lastExchange.set(System.currentTimeMillis())
                 return
             }
             if (command in 3..5) {
@@ -233,6 +239,7 @@ internal class LanProbe private constructor(
                 output.writeInt(payload.size)
                 output.write(payload)
                 output.flush()
+                lastExchange.set(System.currentTimeMillis())
                 return
             }
             if (tasks == null) return

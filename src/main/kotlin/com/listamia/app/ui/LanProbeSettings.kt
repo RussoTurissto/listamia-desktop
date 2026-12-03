@@ -1,6 +1,19 @@
 package com.listamia.app.ui
 
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Button
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.platform.testTag
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.Row
@@ -100,6 +113,7 @@ internal class LanProbeState(private val profile: Path, val diary: WindowsTaskSy
     }
 
     fun resume() { if (!testMode && Files.exists(autostart)) start() }
+    fun hasPairedPhone(): Boolean = runCatching { phones.hasPhone() }.getOrDefault(false)
 
     fun removePhone() {
         try {
@@ -132,64 +146,95 @@ internal fun rememberLanProbe(diary: WindowsTaskSync, localProfile: Path, disabl
 }
 
 @Composable
-internal fun LanProbeSettings(state: LanProbeState) {
+internal fun LanProbeSettings(state: LanProbeState, onBack: () -> Unit = {}) {
     val clipboard = LocalClipboardManager.current
     val session = state.session
     var confirmStop by remember { mutableStateOf(false) }
     var confirmRemove by remember { mutableStateOf(false) }
     var showDetails by remember { mutableStateOf(false) }
-    if (session == null) {
-        Text("Обмен остановлен", style = MaterialTheme.typography.titleMedium)
-        SyncMenuAction("Запустить обмен", "refresh", state::start)
-    } else {
-        var code by remember(session) { mutableStateOf<LanPairingCode?>(null) }
-        var paired by remember(session) { mutableStateOf(session.hasPhone()) }
-        var contact by remember(session) { mutableStateOf(session.lastContactMillis()) }
-        var now by remember(session) { mutableStateOf(System.currentTimeMillis()) }
-        LaunchedEffect(session) {
-            while (true) {
-                paired = session.hasPhone()
-                contact = session.lastContactMillis()
-                now = System.currentTimeMillis()
-                if (!session.hasInvitation()) code = null
-                delay(500)
-            }
+    var showSettings by remember { mutableStateOf(false) }
+    var code by remember(session) { mutableStateOf<LanPairingCode?>(null) }
+    var paired by remember(session) { mutableStateOf(state.hasPairedPhone()) }
+    var contact by remember(session) { mutableStateOf(session?.lastContactMillis() ?: 0L) }
+    var exchange by remember(session) { mutableStateOf(session?.lastExchangeMillis() ?: 0L) }
+    var now by remember(session) { mutableStateOf(System.currentTimeMillis()) }
+    var diaryEnabled by remember { mutableStateOf(runCatching { state.diary.isEnabled() }.getOrDefault(false)) }
+    LaunchedEffect(session) {
+        while (true) {
+            paired = state.hasPairedPhone()
+            contact = session?.lastContactMillis() ?: 0L
+            exchange = session?.lastExchangeMillis() ?: 0L
+            now = System.currentTimeMillis()
+            if (session?.hasInvitation() != true) code = null
+            delay(500)
         }
-        DisposableEffect(session) { onDispose { session.cancelInvitation() } }
-        Text(when {
-            !paired -> "Телефон не подключён"
-            contact > 0 && now - contact in 0..20000 -> "Телефон на связи"
-            else -> "Телефон сопряжён · ожидание связи"
-        }, style = MaterialTheme.typography.titleMedium)
-        if (paired && contact > 0) Text("Последняя связь: " +
-            java.text.DateFormat.getDateTimeInstance(java.text.DateFormat.SHORT, java.text.DateFormat.SHORT)
-                .format(java.util.Date(contact)), style = MaterialTheme.typography.bodySmall)
-        SyncMenuAction(if (paired) "Сопрячь другой телефон" else "Подключить телефон", "qr") {
-            code = session.newPairingCode()
-        }
-        code?.let { activeCode ->
-            val dismiss = { session.cancelInvitation(); code = null }
-            DiaryDialog(onDismissRequest = dismiss, title = { Text("Сопряжение с Android") },
-                text = {
-                    Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) { PairingQr(activeCode.qr) }
-                    Text("Отсканируйте QR-код в Листамии на Android. Код действует 3 минуты.")
-                    SyncMenuAction("Скопировать код", "list") { clipboard.setText(AnnotatedString(activeCode.manual)) }
-                },
-                confirmButton = { TextButton(onClick = dismiss) { Text("Закрыть") } })
-        }
-        if (paired) SyncMenuAction("Включить обмен дневником", "list", state::enableDiary)
-        SyncMenuAction("Состояние обмена", "list") { showDetails = true }
-        if (showDetails) DiaryDialog(onDismissRequest = { showDetails = false },
-            title = { Text("Состояние обмена") }, text = {
-                Text("Телефон автоматически запрашивает изменения, пока компьютер доступен.")
-                Text("Для немедленного обмена нажмите «Синхронизировать» на Android.")
-                if (contact > 0) Text("Последняя связь: " + java.text.DateFormat.getDateTimeInstance().format(java.util.Date(contact)))
-                if (state.message.isNotEmpty()) Text(state.message)
-            }, confirmButton = { TextButton(onClick = { showDetails = false }) { Text("Закрыть") } })
-        if (paired) SyncMenuAction("Отключить телефон", "close") { confirmRemove = true }
-        SyncMenuAction("Остановить обмен", "close") { confirmStop = true }
-        state.tasks?.let { LanTestTask(it) }
     }
+    DisposableEffect(session) { onDispose { session?.cancelInvitation() } }
+    val online = session != null && paired && contact > 0 && now - contact in 0..20000
+    LanStatusCard(
+        title = when {
+            online -> "Телефон на связи"
+            paired -> "Телефон сопряжён"
+            else -> "Телефон не подключён"
+        },
+        detail = when {
+            session == null -> "Обмен данными остановлен"
+            online -> "Обмен по локальной сети включён"
+            paired -> "Ожидание связи с телефоном"
+            else -> "ПК готов к сопряжению"
+        },
+        caption = if (exchange > 0) "Последний запрос обмена: " +
+            java.text.DateFormat.getDateTimeInstance(java.text.DateFormat.SHORT, java.text.DateFormat.SHORT)
+                .format(java.util.Date(exchange))
+        else "Все изменения сохраняются локально",
+        online = online
+    )
+    SyncMenuAction(if (session == null) "Запустить обмен" else "Остановить обмен",
+        "refresh", filled = session == null, chevron = false) {
+        if (session == null) state.start() else confirmStop = true
+    }
+    SyncMenuAction(if (paired) "Сопрячь другой телефон" else "Подключить телефон",
+        "qr", enabled = session != null) { code = session?.newPairingCode() }
+    SyncMenuAction("Состояние обмена", "list") { showDetails = true }
+    SyncMenuAction("Настройки синхронизации", "settings") { showSettings = true }
+    if (state.message.isNotEmpty()) Text(state.message, style = MaterialTheme.typography.bodySmall)
+    state.tasks?.let { LanTestTask(it) }
+    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        SyncMenuAction("Отключить телефон", "close", enabled = paired && session != null,
+            modifier = Modifier.weight(1f), chevron = false) { confirmRemove = true }
+        SyncMenuAction("Назад", "back", modifier = Modifier.weight(1f), chevron = false, action = onBack)
+    }
+
+    code?.let { activeCode ->
+        val dismiss = { session?.cancelInvitation(); code = null; Unit }
+        DiaryDialog(onDismissRequest = dismiss, title = { Text("Сопряжение с Android") },
+            text = {
+                Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) { PairingQr(activeCode.qr) }
+                Text("Отсканируйте QR-код в Листамии на Android. Код действует 3 минуты.")
+                SyncMenuAction("Скопировать код", "list", chevron = false) { clipboard.setText(AnnotatedString(activeCode.manual)) }
+            }, confirmButton = { TextButton(onClick = dismiss) { Text("Закрыть") } })
+    }
+    if (showDetails) DiaryDialog(onDismissRequest = { showDetails = false },
+        title = { Text("Состояние обмена") }, text = {
+            Text(if (session != null) "Обмен запущен" else "Обмен остановлен")
+            Text(if (paired) "Телефон сопряжён" else "Телефон не подключён")
+            Text(if (diaryEnabled) "Обмен дневником включён" else "Обмен дневником не включён")
+            if (contact > 0) Text("Последняя связь: " + java.text.DateFormat.getDateTimeInstance().format(java.util.Date(contact)))
+            if (exchange > 0) Text("Последний запрос обмена: " + java.text.DateFormat.getDateTimeInstance().format(java.util.Date(exchange)))
+            Text("Для немедленного обмена нажмите «Синхронизировать» на Android.")
+        }, confirmButton = { TextButton(onClick = { showDetails = false }) { Text("Закрыть") } })
+    if (showSettings) DiaryDialog(onDismissRequest = { showSettings = false },
+        title = { Text("Настройки синхронизации") }, text = {
+            Text("При включённом обмене сервер запускается вместе с Листамией.")
+            Text(if (diaryEnabled) "Обмен дневником включён" else "Обмен дневником не включён")
+            SyncMenuAction("Включить обмен дневником", "list",
+                enabled = session != null && paired && !diaryEnabled, chevron = false) {
+                state.enableDiary()
+                diaryEnabled = runCatching { state.diary.isEnabled() }.getOrDefault(false)
+            }
+            if (state.message.isNotEmpty()) Text(state.message, style = MaterialTheme.typography.bodySmall)
+        }, confirmButton = { TextButton(onClick = { showSettings = false }) { Text("Закрыть") } })
     if (confirmRemove) DiaryDialog(onDismissRequest = { confirmRemove = false },
         title = { Text("Отключить телефон?") }, text = { Text("Данные дневника останутся на компьютере.") },
         confirmButton = { TextButton(onClick = { confirmRemove = false; state.removePhone() }) { Text("Отключить") } },
@@ -198,40 +243,86 @@ internal fun LanProbeSettings(state: LanProbeState) {
         title = { Text("Остановить обмен?") }, text = { Text("Изменения будут сохранены локально.") },
         confirmButton = { TextButton(onClick = { confirmStop = false; state.stop() }) { Text("Остановить") } },
         dismissButton = { TextButton(onClick = { confirmStop = false }) { Text("Отмена") } })
-    if (state.message.isNotEmpty()) Text(state.message, style = MaterialTheme.typography.bodySmall)
 }
 
 @Composable
-private fun SyncMenuAction(label: String, kind: String, action: () -> Unit) {
-    val tint = MaterialTheme.colorScheme.primary
-    OutlinedButton(onClick = action, modifier = Modifier.fillMaxWidth().heightIn(min = 40.dp),
-        shape = MaterialTheme.shapes.small) {
+internal fun LanStatusCard(title: String, detail: String, caption: String, online: Boolean) {
+    val scheme = MaterialTheme.colorScheme
+    Surface(Modifier.fillMaxWidth().testTag("lan-status"), shape = RoundedCornerShape(14.dp),
+        color = scheme.surfaceVariant.copy(alpha = .50f), border = BorderStroke(1.dp, scheme.outlineVariant)) {
+        Row(Modifier.fillMaxWidth().padding(12.dp), verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            SyncGlyph(if (online) "phone-online" else "phone", Modifier.size(42.dp), scheme.primary)
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                Text(title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                Text(detail, style = MaterialTheme.typography.bodyMedium)
+                Text(caption, style = MaterialTheme.typography.bodySmall, color = scheme.onSurfaceVariant)
+            }
+        }
+    }
+}
+
+@Composable
+internal fun SyncMenuAction(label: String, kind: String, enabled: Boolean = true,
+    modifier: Modifier = Modifier, filled: Boolean = false, chevron: Boolean = true, action: () -> Unit) {
+    val scheme = MaterialTheme.colorScheme
+    val tint = if (!enabled) scheme.onSurface.copy(alpha = .38f) else if (filled) scheme.onPrimary else scheme.primary
+    val bounds = modifier.fillMaxWidth().heightIn(min = 40.dp)
+    val shape = RoundedCornerShape(10.dp)
+    val padding = PaddingValues(horizontal = 10.dp, vertical = 6.dp)
+    val body: @Composable () -> Unit = {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Canvas(Modifier.size(18.dp)) {
-                val w = size.width
-                val h = size.height
-                val stroke = 1.7.dp.toPx()
-                fun line(x: Float, y: Float, a: Float, b: Float) =
-                    drawLine(tint, Offset(w*x,h*y), Offset(w*a,h*b), stroke)
-                when (kind) {
-                    "qr" -> {
-                        for ((x,y) in listOf(.1f to .1f,.6f to .1f,.1f to .6f)) {
-                            drawRect(tint, Offset(w*x,h*y), Size(w*.3f,h*.3f), style=Stroke(stroke))
-                        }
-                        line(.6f,.6f,.9f,.6f); line(.9f,.6f,.9f,.9f); line(.6f,.9f,.8f,.9f)
-                    }
-                    "refresh" -> {
-                        drawArc(tint, 35f, 290f, false, Offset(w*.13f,h*.13f), Size(w*.74f,h*.74f), style=Stroke(stroke))
-                        line(.85f,.1f,.85f,.42f); line(.55f,.42f,.85f,.42f)
-                    }
-                    "close" -> { line(.2f,.2f,.8f,.8f); line(.8f,.2f,.2f,.8f) }
-                    else -> for (y in listOf(.22f,.5f,.78f)) {
-                        drawCircle(tint,w*.04f,Offset(w*.14f,h*y)); line(.3f,y,.9f,y)
-                    }
+            SyncGlyph(kind, Modifier.size(18.dp), tint)
+            Text(label, modifier = Modifier.weight(1f), color = tint,
+                style = MaterialTheme.typography.labelLarge, textAlign = TextAlign.Start)
+            if (chevron) SyncGlyph("chevron", Modifier.size(14.dp), tint)
+        }
+    }
+    if (filled) Button(onClick = action, enabled = enabled, modifier = bounds, shape = shape, contentPadding = padding) { body() }
+    else OutlinedButton(onClick = action, enabled = enabled, modifier = bounds, shape = shape,
+        contentPadding = padding, border = BorderStroke(1.dp, if (enabled) scheme.outline else scheme.outlineVariant)) { body() }
+}
+
+@Composable
+private fun SyncGlyph(kind: String, modifier: Modifier, tint: Color) {
+    Canvas(modifier) {
+        val w = size.width
+        val h = size.height
+        val stroke = 1.7.dp.toPx()
+        fun line(x: Float, y: Float, a: Float, b: Float) = drawLine(tint, Offset(w*x,h*y), Offset(w*a,h*b), stroke)
+        when (kind) {
+            "phone", "phone-online" -> {
+                drawRoundRect(tint, Offset(w*.22f,h*.05f), Size(w*.56f,h*.90f),
+                    cornerRadius=androidx.compose.ui.geometry.CornerRadius(w*.08f),style=Stroke(stroke))
+                line(.40f,.15f,.60f,.15f); line(.42f,.83f,.58f,.83f)
+                if (kind == "phone-online") { line(.34f,.49f,.46f,.61f);line(.46f,.61f,.66f,.38f) }
+                else { line(.38f,.41f,.62f,.65f);line(.38f,.65f,.62f,.41f) }
+            }
+            "qr" -> {
+                for ((x,y) in listOf(.1f to .1f,.6f to .1f,.1f to .6f)) {
+                    drawRect(tint, Offset(w*x,h*y), Size(w*.3f,h*.3f), style=Stroke(stroke))
+                }
+                line(.6f,.6f,.9f,.6f); line(.9f,.6f,.9f,.9f); line(.6f,.9f,.8f,.9f)
+            }
+            "refresh" -> {
+                drawArc(tint, 35f, 290f, false, Offset(w*.13f,h*.13f), Size(w*.74f,h*.74f), style=Stroke(stroke))
+                line(.85f,.1f,.85f,.42f); line(.55f,.42f,.85f,.42f)
+            }
+            "close" -> { line(.2f,.2f,.8f,.8f); line(.8f,.2f,.2f,.8f) }
+            "chevron" -> { line(.35f,.2f,.65f,.5f);line(.65f,.5f,.35f,.8f) }
+            "back" -> { line(.8f,.5f,.2f,.5f);line(.2f,.5f,.48f,.22f);line(.2f,.5f,.48f,.78f) }
+            "settings" -> {
+                drawCircle(tint,w*.29f,style=Stroke(stroke));drawCircle(tint,w*.11f,style=Stroke(stroke))
+                for (i in 0 until 8) {
+                    val a=i*Math.PI/4
+                    line((.5+.29*kotlin.math.cos(a)).toFloat(),(.5+.29*kotlin.math.sin(a)).toFloat(),
+                        (.5+.43*kotlin.math.cos(a)).toFloat(),(.5+.43*kotlin.math.sin(a)).toFloat())
                 }
             }
-            Text(label, modifier = Modifier.weight(1f))
+            else -> for (y in listOf(.22f,.5f,.78f)) {
+                drawCircle(tint,w*.04f,Offset(w*.14f,h*y)); line(.3f,y,.9f,y)
+            }
         }
     }
 }

@@ -318,6 +318,11 @@ internal fun annotated(value:String,highlight:Color=Color(0xFFDBC36A)):Annotated
     var section by remember { mutableStateOf("") }
     var colorTarget by remember { mutableStateOf<String?>(null) }
     fun back() { if(colorTarget!=null)colorTarget=null else if(section.isEmpty())onClose()else section="" }
+    if (section == "Подключение Android" && lanProbe != null) {
+        DiaryDialog(onDismissRequest=::back, title={Text("Подключение Android")},
+            text={LanProbeSettings(lanProbe, ::back)}, confirmButton={})
+        return
+    }
     val target=colorTarget
     val targetSection=HeadingSection.entries.firstOrNull{it.name==target}
     val options=listOf("Бумага и блокнот","Шрифты записей","Шрифты заголовков","Цвет чернил","Цвет заголовков","Тема приложения","Верхняя заставка","Категории задач","Запуск приложения","Устройства","Резервные копии","Обновления") +

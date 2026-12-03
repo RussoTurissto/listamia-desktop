@@ -28,6 +28,8 @@ internal class WindowsTaskSync(private val path: Path) {
     val updates = remoteWrites.asStateFlow()
     @Volatile var editingNoteDay: Long? = null
 
+    fun isEnabled(): Boolean = connect().use { epoch(it) != null }
+
     fun enable(): String = transaction { database ->
         epoch(database)?.let { return@transaction it }
         val epoch = UUID.randomUUID().toString()
