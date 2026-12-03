@@ -158,7 +158,8 @@ class DiaryStore(private val path: Path) {
         }
         return safety
     }
-    fun categories(): List<DiaryCategory> = connection().use { c ->
+    fun categories(): List<DiaryCategory> = connection().use { categories(it) }
+    private fun categories(c:Connection):List<DiaryCategory> =
         c.createStatement().use { statement ->
             statement.executeQuery("SELECT id,title,color FROM task_categories WHERE hidden=0 ORDER BY position,id").use { rows ->
                 buildList {
@@ -166,7 +167,6 @@ class DiaryStore(private val path: Path) {
                 }
             }
         }
-    }
 
     fun saveCategory(category: DiaryCategory) {
         val title = category.title.trim()
@@ -319,10 +319,21 @@ class DiaryStore(private val path: Path) {
     }
 
     /** One query for the entire diary; no per-row database reads while rendering. */
-    fun taskAttachmentCounts(): Map<String, Int> = connection().use { c ->
+    fun taskAttachmentCounts(): Map<String, Int> = connection().use { taskAttachmentCounts(it) }
+    private fun taskAttachmentCounts(c:Connection):Map<String,Int> =
         c.prepareStatement("SELECT owner,count(*) FROM attachments WHERE owner LIKE 'task:%' GROUP BY owner").use { p ->
             p.executeQuery().use { r -> buildMap { while(r.next()) put(r.getString(1).removePrefix("task:"),r.getInt(2)) } }
         }
+
+    /** One consistent read transaction; called on Dispatchers.IO, not from click handlers. */
+    internal fun readDaySnapshot(day:LocalDate):DiaryDaySnapshot = connection().use { c ->
+        c.autoCommit=false
+        try {
+            val result=DiaryDaySnapshot(day,tasks(c),categories(c),taskAttachmentCounts(c),
+                note(c,day.toEpochDay())?.content.orEmpty())
+            c.commit()
+            result
+        } catch(e:Exception) { c.rollback(); throw e }
     }
 
     internal data class ReviewChange(val before: TaskEntity?, val visibleBefore: TaskEntity, val after: TaskEntity)
