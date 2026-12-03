@@ -520,7 +520,8 @@ private fun WindowScope.Diary(store: DiaryStore, windowState: WindowState, onExi
             drawTimings.record(start, System.nanoTime() - start)
         }
         Column(Modifier.fillMaxSize().then(frameProbe).background(MaterialTheme.colorScheme.background)) {
-            WindowChrome(window as javax.swing.JFrame, darkMode)
+            val nativeWindow = window as javax.swing.JFrame
+            WindowChrome(nativeWindow, darkMode)
             Surface(Modifier.weight(1f).fillMaxWidth(),color = MaterialTheme.colorScheme.background) {
             BoxWithConstraints(Modifier.fillMaxSize().padding(8.dp).clipToBounds()) {
                 val page=pageState.value
@@ -529,11 +530,11 @@ private fun WindowScope.Diary(store: DiaryStore, windowState: WindowState, onExi
                 // request after a different day or its loaded content is committed.
                 // No continuous timer, frame loop, resize, or window recreation.
                 LaunchedEffect(page) {
-                    if(window.isShowing && !windowState.isMinimized) {
+                    if(nativeWindow.isShowing && !windowState.isMinimized) {
                         SwingUtilities.invokeLater {
-                            if(window.isShowing && !windowState.isMinimized && pageState.value==page) {
-                                window.contentPane.repaint()
-                                window.repaint()
+                            if(nativeWindow.isShowing && !windowState.isMinimized && pageState.value==page) {
+                                nativeWindow.contentPane.repaint()
+                                nativeWindow.repaint()
                             }
                         }
                     }
