@@ -40,7 +40,8 @@ internal fun DiaryDialog(
     text:(@Composable ()->Unit)?=null,
     dismissButton:(@Composable ()->Unit)?=null,
     extraButton:(@Composable ()->Unit)?=null,
-    stackActions:Boolean=false
+    stackActions:Boolean=false,
+    hideActions:Boolean=false
 ) {
     val bounds=dialogBounds(LocalDiaryDialogSize.current)
     BasicAlertDialog(onDismissRequest=onDismissRequest,modifier=Modifier.width(bounds.width)) {
@@ -55,6 +56,7 @@ internal fun DiaryDialog(
                         ProvideTextStyle(MaterialTheme.typography.bodyMedium) { text() }
                     }
                 }
+                if (!hideActions) {
                 if(stackActions || extraButton!=null || bounds.width<290.dp) {
                     Box(Modifier.fillMaxWidth().heightIn(min=36.dp),propagateMinConstraints=true) { confirmButton() }
                     if(dismissButton!=null) Box(Modifier.fillMaxWidth().heightIn(min=36.dp),propagateMinConstraints=true) { dismissButton() }
@@ -64,6 +66,7 @@ internal fun DiaryDialog(
                         if(dismissButton!=null) Box(Modifier.weight(1f).heightIn(min=36.dp),propagateMinConstraints=true) { dismissButton() }
                         Box(Modifier.weight(1f).heightIn(min=36.dp),propagateMinConstraints=true) { confirmButton() }
                     }
+                }
                 }
             }
         }

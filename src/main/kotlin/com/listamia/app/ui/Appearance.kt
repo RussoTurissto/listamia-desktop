@@ -320,7 +320,7 @@ internal fun annotated(value:String,highlight:Color=Color(0xFFDBC36A)):Annotated
     fun back() { if(colorTarget!=null)colorTarget=null else if(section.isEmpty())onClose()else section="" }
     if (section == "Подключение Android" && lanProbe != null) {
         DiaryDialog(onDismissRequest=::back, title={Text("Подключение Android")},
-            text={LanProbeSettings(lanProbe, ::back)}, confirmButton={})
+            text={LanProbeSettings(lanProbe, ::back)}, confirmButton={}, hideActions=true)
         return
     }
     val target=colorTarget

@@ -95,10 +95,13 @@ try {
 }
 if (Locked) { throw 'Old test lock not released' }
 @'
-import os, sqlite3
+import os, sqlite3, json
 with sqlite3.connect(os.environ['DIARY_TEST_DB']) as db:
     assert db.execute('pragma quick_check').fetchone()[0]=='ok'
     db.execute('INSERT OR REPLACE INTO preferences(key,value) VALUES(?,?)',('ci-upgrade-marker','сохранено'))
+    task=dict(id='ci-upgrade-task',dateEpochDay=20790,title='Проверка обновления',category='WORK',createdAtEpochMillis=1,updatedAtEpochMillis=1)
+    db.execute('INSERT INTO tasks(id,day,payload) VALUES(?,?,?)',(task['id'],task['dateEpochDay'],json.dumps(task,ensure_ascii=False)))
+    db.execute('INSERT INTO daily_notes(day,content,updated) VALUES(?,?,?)',(20790,'Заметка сохранена',1))
 '@ | python -
 if ($LASTEXITCODE) { throw 'Unable to seed current diary profile' }
 $before=(Get-FileHash -LiteralPath $env:DIARY_TEST_DB).Hash
@@ -137,6 +140,8 @@ import os, sqlite3
 with sqlite3.connect(os.environ['DIARY_TEST_DB']) as db:
     assert db.execute('pragma quick_check').fetchone()[0]=='ok'
     assert db.execute('SELECT value FROM preferences WHERE key=?',('ci-upgrade-marker',)).fetchone()[0]=='сохранено'
+    assert db.execute('SELECT count(*) FROM tasks WHERE id=?',('ci-upgrade-task',)).fetchone()[0]==1
+    assert db.execute('SELECT content FROM daily_notes WHERE day=?',(20790,)).fetchone()[0]=='Заметка сохранена'
 '@ | python -
 if ($LASTEXITCODE) { throw 'Current diary did not retain settings after restart' }
 if ((Get-FileHash -LiteralPath $pairing).Hash -ne $pairingHash) { throw 'Pairing modified after restart' }
