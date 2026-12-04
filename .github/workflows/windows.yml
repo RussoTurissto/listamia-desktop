@@ -100,6 +100,7 @@ jobs:
           ./scripts/test-upgrade-current-profile.ps1 -Installer $installer[0].FullName -PreviousVersion '0.4.1'
           ./scripts/test-upgrade-current-profile.ps1 -Installer $installer[0].FullName -PreviousVersion '0.4.2'
           ./scripts/test-upgrade-current-profile.ps1 -Installer $installer[0].FullName -PreviousVersion '0.4.3'
+          ./scripts/test-upgrade-current-profile.ps1 -Installer $installer[0].FullName -PreviousVersion '0.4.4'
       - name: Sign launcher and package signed Windows installer
         timeout-minutes: 25
         if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
@@ -120,6 +121,7 @@ jobs:
           ./scripts/test-upgrade-current-profile.ps1 -Installer (Resolve-Path dist/Listamia.exe) -PreviousVersion '0.4.1'
           ./scripts/test-upgrade-current-profile.ps1 -Installer (Resolve-Path dist/Listamia.exe) -PreviousVersion '0.4.2'
           ./scripts/test-upgrade-current-profile.ps1 -Installer (Resolve-Path dist/Listamia.exe) -PreviousVersion '0.4.3'
+          ./scripts/test-upgrade-current-profile.ps1 -Installer (Resolve-Path dist/Listamia.exe) -PreviousVersion '0.4.4'
       - uses: actions/upload-artifact@v4
         if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
         with:
@@ -159,7 +161,7 @@ jobs:
           test "$RELEASE_MESSAGE" = "Release Windows $version Stable"
           sha256sum --check SHA256SUMS.txt
           digest=$(sha256sum Listamia.exe | cut -d' ' -f1)
-          printf '%s\n' "Листамия $version для Windows. Исправлено обновление выбранного дня в календаре: заголовок, задачи, счётчики и заметки меняются без сворачивания окна." '' "<!-- Listamia-Windows-InstallerVersion: $version -->" > notes.txt
+          printf '%s\n' "Листамия $version для Windows. Кнопка невыполненных задач скрывается при отсутствии задач; убраны подписи категорий под задачами; между разделами оставлена одна строка блокнота." '' "<!-- Listamia-Windows-InstallerVersion: $version -->" > notes.txt
           gh release create "v$version" Listamia.exe SHA256SUMS.txt Listamia.cer --draft --target "$GITHUB_SHA" --title "Листамия $version для Windows" --notes-file notes.txt
           id=$(gh release view "v$version" --json databaseId --jq .databaseId)
           uploaded=$(gh api "repos/$GH_REPO/releases/$id/assets" --jq '.[] | select(.name=="Listamia.exe" and .state=="uploaded") | .digest')

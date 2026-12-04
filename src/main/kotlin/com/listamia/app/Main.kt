@@ -596,10 +596,11 @@ private fun WindowScope.Diary(store: DiaryStore, windowState: WindowState, onExi
                                 }
                                 if(items.isEmpty()) PaperText("Нет задач",small=true)
                                 items.forEach { task -> key(task.id) {
-                                    TaskRow(task,category=page.categories.find { it.id==task.categoryKey() },onStatus={ status -> attempt { store.save(task.copy(status=status,updatedAtEpochMillis=System.currentTimeMillis()),expected=task); refresh() } },
+                                    TaskRow(task,onStatus={ status -> attempt { store.save(task.copy(status=status,updatedAtEpochMillis=System.currentTimeMillis()),expected=task); refresh() } },
                                         onEdit = { editor = task },onDelete = { deleting = task },
                                         attachmentCount=page.attachmentCounts[task.id]?:0,onAttachments={viewingAttachments=task.id})
                                 } }
+                                Spacer(Modifier.height(with(density) { grid.row.toDp() }))
                             }
                             PaperText("Заметки дня",Modifier.fillMaxWidth().clickable(enabled=page.note!=null){editingNote=true},heading=true)
                             PaperText(page.note?.ifBlank { "Пока нет заметок" } ?: "Загрузка заметки…",
@@ -630,7 +631,9 @@ private fun WindowScope.Diary(store: DiaryStore, windowState: WindowState, onExi
                             Button(onClick={ select(LocalDate.now()); drawerOpen=false },modifier=Modifier.fillMaxWidth()) { Text("Сегодня") }
                             OutlinedButton(onClick={ creating=true; drawerOpen=false },modifier=Modifier.fillMaxWidth()) { Text("＋ Задача") }
                             OutlinedButton(onClick={ editingNote=true; drawerOpen=false },enabled=page.note!=null,modifier=Modifier.fillMaxWidth()) { Text("Заметка дня") }
-                            OutlinedButton(onClick={ overdueOpen=true; drawerOpen=false },modifier=Modifier.fillMaxWidth()) { Text("Невыполненные задачи (${unfinished.size})") }
+                            if (unfinished.isNotEmpty()) {
+                                OutlinedButton(onClick={ overdueOpen=true; drawerOpen=false },modifier=Modifier.fillMaxWidth()) { Text("Невыполненные задачи (${unfinished.size})") }
+                            }
                           }
                           HorizontalDivider(Modifier.padding(top=6.dp,bottom=4.dp))
                           SettingsGear(enabled=updatesEnabled,onClick={drawerOpen=false;settingsOpen=true},
@@ -739,7 +742,7 @@ private fun CalendarPane(month: YearMonth, selected: LocalDate, onMonth: (YearMo
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun TaskRow(task: TaskEntity,category:DiaryCategory?,onStatus:(TaskStatus)->Unit,onEdit:()->Unit,onDelete:()->Unit,attachmentCount:Int=0,onAttachments:()->Unit={}) {
+private fun TaskRow(task: TaskEntity,onStatus:(TaskStatus)->Unit,onEdit:()->Unit,onDelete:()->Unit,attachmentCount:Int=0,onAttachments:()->Unit={}) {
     fun label(s:TaskStatus)=when(s){TaskStatus.PLANNED->"Запланирована";TaskStatus.DONE->"Выполнена";TaskStatus.NOT_DONE->"Не выполнена";TaskStatus.MISSED->"Пропущена"}
     val g=LocalGrid.current
     val rowDp=with(LocalDensity.current){g.row.toDp()}
@@ -765,7 +768,6 @@ private fun TaskRow(task: TaskEntity,category:DiaryCategory?,onStatus:(TaskStatu
             ContextMenuArea(items={listOf(ContextMenuItem("Редактировать",onEdit),ContextMenuItem("Удалить",onDelete))}) {
                 Column(Modifier.fillMaxWidth().clickable(onClick=onEdit)) {
                     PaperText(task.title)
-                    if (task.priority && category!=null) PaperText(category.title,small=true)
                     if(task.description.isNotBlank())PaperText(task.description,small=true,rich=true)
                 }
             }
